@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"gguf-libra/platform"
 	"net/http"
 	"reflect"
 	"runtime"
@@ -74,7 +75,7 @@ func initParserTerminalHandler() {
 			parserMu.Unlock()
 
 			if cmd.Process != nil {
-				killParserCmd(cmd)
+				platform.KillParserCmd(cmd)
 				logPrintf("%s [Parser] Process terminated (PID: %d)\n", tagInfo, cmd.Process.Pid)
 			}
 		}()
@@ -116,7 +117,7 @@ func initParserTerminalHandler() {
 			defer func() {
 				_ = stdin.Close()
 				if cmd.Process != nil {
-					killParserCmd(cmd)
+					platform.KillParserCmd(cmd)
 				}
 			}()
 

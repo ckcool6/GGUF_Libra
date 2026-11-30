@@ -3,17 +3,17 @@
 
 //go:build !windows
 
-package main
+package platform
 
 import "os/exec"
 
-func killParserCmd(cmd *exec.Cmd) {
+func KillParserCmd(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
 	_ = cmd.Process.Kill()
 }
 
-func hideConsoleWindow() {
-
+func HideConsoleWindow() {
+	// No-op on non-Windows platforms
 }

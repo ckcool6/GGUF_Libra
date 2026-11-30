@@ -1,7 +1,7 @@
 // Copyright 2026 Lu ZhiYuan
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package main
+package platform
 
 import (
 	"fmt"
@@ -9,7 +9,7 @@ import (
 	"syscall"
 )
 
-func killParserCmd(cmd *exec.Cmd) {
+func KillParserCmd(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
@@ -18,7 +18,7 @@ func killParserCmd(cmd *exec.Cmd) {
 	_ = kill.Run()
 }
 
-func hideConsoleWindow() {
+func HideConsoleWindow() {
 	kernel32 := syscall.NewLazyDLL("kernel32.dll")
 	user32 := syscall.NewLazyDLL("user32.dll")
 

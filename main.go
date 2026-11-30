@@ -6,6 +6,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"gguf-libra/platform"
 	"gguf-libra/query"
 	"net"
 	"net/http"
@@ -362,7 +363,7 @@ func startExitCountdown() {
 
 				parserMu.Lock()
 				if currentParserCmd != nil && currentParserCmd.Process != nil {
-					killParserCmd(currentParserCmd)
+					platform.KillParserCmd(currentParserCmd)
 				}
 				parserMu.Unlock()
 
@@ -400,7 +401,7 @@ func main() {
 	isNoWebUI = *noWebUI
 
 	if !*noWebUI {
-		hideConsoleWindow()
+		platform.HideConsoleWindow()
 	}
 
 	initGlobalLogCapture()
