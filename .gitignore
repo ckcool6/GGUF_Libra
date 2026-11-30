@@ -14,3 +14,4 @@ parser_py/parser.exe
 release
 data.bin
 chromem_db
+*.syso
