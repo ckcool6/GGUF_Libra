@@ -402,6 +402,12 @@ func startExitCountdown() {
 	}
 }
 
+var (
+	Version   = "dev"
+	GitCommit = "none"
+	BuildTime = "unknown"
+)
+
 func main() {
 
 	// port configs
@@ -412,7 +418,15 @@ func main() {
 
 	portStr := flag.String("port", defaultPort, "Server listen port (set to 0 for random port)")
 	noWebUI := flag.Bool("noWebUI", false, "Run without opening Web UI in browser and disable auto-exit")
+	showVersion := flag.Bool("version", false, "Print version information and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("gguf-libra %s (commit: %s, built: %s, %s/%s)\n",
+			Version, GitCommit, BuildTime, runtime.GOOS, runtime.GOARCH)
+		return
+	}
+
 	isNoWebUI = *noWebUI
 
 	if !*noWebUI {

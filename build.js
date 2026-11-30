@@ -25,6 +25,28 @@ const TAG = {
     info: `${c.bold}${c.blue}[INFO]${c.reset}`,
 };
 
+function getBuildMeta() {
+    let version = 'dev';
+    try {
+        version = execSync('git describe --tags', {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'ignore']
+        }).trim();
+    } catch (e) {
+    }
+
+    let gitCommit = 'none';
+    try {
+        gitCommit = execSync('git rev-parse --short HEAD', {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'ignore']
+        }).trim();
+    } catch (e) { }
+
+    const buildTime = new Date().toISOString();
+    return { version, gitCommit, buildTime };
+}
+
 // Configuration
 const RELEASE_DIR = path.join(__dirname, 'release');
 const EXE_NAME = process.platform === 'win32' ? 'gguf-libra.exe' : 'gguf-libra';
@@ -65,8 +87,27 @@ run('npm run build');
 
 // 2. Compile Go binary into release directory
 const outBinaryPath = path.join(RELEASE_DIR, EXE_NAME);
+const { version, gitCommit, buildTime } = getBuildMeta();
+console.log(`\n${TAG.info} Build Meta -> Version: ${version}, Commit: ${gitCommit}, Time: ${buildTime}`);
+
+if (process.platform === 'win32') {
+    const verMatch = version.match(/(\d+)\.(\d+)\.(\d+)/);
+    const fileVersion = verMatch ? `${verMatch[1]}.${verMatch[2]}.${verMatch[3]}.0` : '0.0.0.0';
+
+    run(
+        `go-winres simply --icon icon.png ` +
+        `--file-version "${fileVersion}" ` +
+        `--product-version "${version}" ` +
+        `--product-name "gguf-libra" ` +
+        `--file-description "gguf-libra" ` +
+        `--original-filename "gguf-libra.exe" ` +
+        `--copyright "Copyright 2026 Lu ZhiYuan"`
+    );
+}
+
+const ldflags = `-X main.Version=${version} -X main.GitCommit=${gitCommit} -X main.BuildTime=${buildTime}`;
 run('go mod download');
-run(`go build -x -o "${outBinaryPath}"`);
+run(`go build -x -ldflags "${ldflags}" -o "${outBinaryPath}"`);
 
 // 3. Archive frontend distribution and configurations
 console.log(`\n${TAG.info} Archiving base runtime assets...`);
