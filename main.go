@@ -15,7 +15,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -313,19 +312,6 @@ func resolveParserCmd() (*exec.Cmd, error) {
 	return nil, fmt.Errorf("neither binary (%s) nor parser.py found", binName)
 }
 
-func killParserCmd(cmd *exec.Cmd) {
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	if runtime.GOOS == "windows" {
-		kill := exec.Command("taskkill", "/F", "/T", "/PID", fmt.Sprintf("%d", cmd.Process.Pid))
-		kill.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-		_ = kill.Run()
-	} else {
-		_ = cmd.Process.Kill()
-	}
-}
-
 func openBrowser(url string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
@@ -337,22 +323,6 @@ func openBrowser(url string) {
 		cmd = exec.Command("xdg-open", url)
 	}
 	_ = cmd.Start()
-}
-
-func hideConsoleWindow() {
-	if runtime.GOOS != "windows" {
-		return
-	}
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
-	user32 := syscall.NewLazyDLL("user32.dll")
-
-	procGetConsoleWindow := kernel32.NewProc("GetConsoleWindow")
-	procShowWindow := user32.NewProc("ShowWindow")
-
-	hwnd, _, _ := procGetConsoleWindow.Call()
-	if hwnd != 0 {
-		procShowWindow.Call(hwnd, 0)
-	}
 }
 
 // ==================== APP LIFELINE (AUTO-EXIT) ====================
