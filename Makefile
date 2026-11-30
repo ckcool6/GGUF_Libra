@@ -20,6 +20,11 @@ EXE_NAME          := gguf-libra
 PARSER_SRC_DIR    := parser_py
 TARGET_PARSER_DIR := $(CURDIR)/$(RELEASE_DIR)/parser_py
 
+VERSION    := $(shell git describe --tags 2>/dev/null || echo "dev")
+GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
+BUILD_TIME := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
+LDFLAGS    := -X main.Version=$(VERSION) -X main.GitCommit=$(GIT_COMMIT) -X main.BuildTime=$(BUILD_TIME)
+
 .PHONY: all init frontend backend assets parser clean
 
 .NOTPARALLEL: all
@@ -53,8 +58,9 @@ frontend:
 # 2. Compile Go binary into release directory
 backend:
 	@printf "\n$(TAG_STEP) Compiling Go binary into release directory...\n"
+	@printf "$(TAG_INFO) Build Meta -> Version: $(VERSION), Commit: $(GIT_COMMIT), Time: $(BUILD_TIME)\n"
 	go mod download
-	go build -x -o "$(RELEASE_DIR)/$(EXE_NAME)"
+	go build -x -ldflags "$(LDFLAGS)" -o "$(RELEASE_DIR)/$(EXE_NAME)"
 	@printf "$(TAG_OK) Go compilation complete.\n"
 
 # 3. Archive base runtime assets and configuration files
