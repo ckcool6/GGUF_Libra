@@ -94,15 +94,30 @@ if (process.platform === 'win32') {
     const verMatch = version.match(/(\d+)\.(\d+)\.(\d+)/);
     const fileVersion = verMatch ? `${verMatch[1]}.${verMatch[2]}.${verMatch[3]}.0` : '0.0.0.0';
 
-    run(
-        `go-winres simply --icon icon.png ` +
+    let winresCmd = 'go-winres';
+    try {
+        execSync('where go-winres', { stdio: 'ignore' });
+    } catch (e) {
+        console.log(`${TAG.info} go-winres not found in PATH, falling back to "go run"...`);
+        winresCmd = 'go run github.com/tc-hib/go-winres@v0.3.3';
+    }
+
+    const winresArgs =
+        `simply --icon icon.png ` +
         `--file-version "${fileVersion}" ` +
         `--product-version "${version}" ` +
         `--product-name "gguf-libra" ` +
         `--file-description "gguf-libra" ` +
         `--original-filename "gguf-libra.exe" ` +
-        `--copyright "Copyright 2026 Lu ZhiYuan"`
-    );
+        `--copyright "Copyright 2026 Lu ZhiYuan"`;
+
+    try {
+        console.log(`\n${TAG.step} Generating Windows resources (.syso)...`);
+        execSync(`${winresCmd} ${winresArgs}`, { stdio: 'inherit', shell: true });
+        console.log(`${TAG.ok} Windows resources generated`);
+    } catch (e) {
+        console.log(`${TAG.info} Skipped Windows resources (go-winres unavailable or offline).`);
+    }
 }
 
 const ldflags = `-X main.Version=${version} -X main.GitCommit=${gitCommit} -X main.BuildTime=${buildTime}`;
