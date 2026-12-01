@@ -33,6 +33,8 @@ type PromptItem struct {
 type reqBody struct {
 	Message       string `json:"message"`
 	SearchContext string `json:"search_context"`
+	EnableSearch  bool   `json:"enable_search"`
+	SearchKey     string `json:"search_key"`
 	// Receives the base64-encoded image sent from the frontend.
 	Image              string `json:"image"`
 	CustomUrl          string `json:"custom_url"`
@@ -68,4 +70,17 @@ type ForkSideRequest struct {
 
 type editLatestAiReq struct {
 	Content string `json:"content"`
+}
+
+type SearchSourceItem struct {
+	Title         string `json:"title"`
+	URL           string `json:"url"`
+	Snippet       string `json:"snippet"`
+	PublishedDate string `json:"published_date,omitempty"`
+}
+
+type SearchGatewayResponse struct {
+	Sources          []SearchSourceItem `json:"sources"`
+	SearchedAt       string             `json:"searched_at"`
+	RemainingCredits int                `json:"remaining_credits"`
 }

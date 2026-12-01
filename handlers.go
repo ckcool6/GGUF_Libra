@@ -18,6 +18,8 @@ import (
 	"time"
 )
 
+const searchGatewayURL = "http://192.168.190.128:8000"
+
 // Dynamically retrieve the current model's maximum n_ctx context limit
 func getLlamaMaxCtx(customURL string) int {
 	apiURL := "http://127.0.0.1:8021/props"
@@ -62,6 +64,28 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	if localChain == nil {
 		http.Error(w, "No active chain", http.StatusBadRequest)
 		return
+	}
+
+	// =========================================================================
+	// Web Search
+	// =========================================================================
+	var searchSources []SearchSourceItem
+	var remainingCredits int
+
+	if body.EnableSearch && strings.TrimSpace(body.Message) != "" {
+		logPrintln("====================== Web Search Debug Info ============================")
+		logPrintf("%s Performing web search for query: %s\n", tagInfo, body.Message)
+
+		sources, searchedAt, credits, sErr := performWebSearch(body.Message, body.SearchKey)
+		if sErr != nil {
+			logPrintf("%s Web search failed: %v\n", tagWarn, sErr)
+		} else {
+			searchSources = sources
+			remainingCredits = credits
+			body.SearchContext = formatSearchContextForLLM(sources, searchedAt)
+			logPrintf("%s Web search successful, fetched %d source(s), credits remaining: %d\n", tagOK, len(sources), credits)
+		}
+		logPrintln("=========================================================================")
 	}
 
 	// =========================================================================
@@ -243,7 +267,7 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Streaming transfer and post-processing
-	aiFullContent, streamSuccess := forwardStreamData(w, r, resp.Body)
+	aiFullContent, streamSuccess := forwardStreamData(w, r, resp.Body, searchSources, remainingCredits)
 
 	if streamSuccess || aiFullContent != "" {
 		localChain.DialogContent.ChatHistory = append(localChain.DialogContent.ChatHistory, Message{
@@ -550,11 +574,22 @@ func apiLlamaPropsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // tool functions
-func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadCloser) (string, bool) {
+func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadCloser, sources []SearchSourceItem, credits int) (string, bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	flusher, _ := w.(http.Flusher)
+
+	if len(sources) > 0 {
+		sourcesPayload, _ := json.Marshal(map[string]interface{}{
+			"sources":           sources,
+			"remaining_credits": credits,
+		})
+		fmt.Fprintf(w, "data: %s\n\n", string(sourcesPayload))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
 
 	reader := bufio.NewReader(respBody)
 
@@ -853,4 +888,98 @@ func truncateRunes(s string, maxLen int) string {
 		return s
 	}
 	return string(r[:maxLen])
+}
+
+// web search
+func performWebSearch(query, searchKey string) ([]SearchSourceItem, string, int, error) {
+	if searchKey == "" {
+		return nil, "", 0, fmt.Errorf("search key is empty")
+	}
+
+	reqData, _ := json.Marshal(map[string]string{"query": query})
+	req, err := http.NewRequest("POST", searchGatewayURL+"/v1/search", bytes.NewBuffer(reqData))
+	if err != nil {
+		return nil, "", 0, err
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+searchKey)
+
+	resp, err := httpTimeoutClient.Do(req)
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("network error: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == 401 {
+		return nil, "", 0, fmt.Errorf("search key invalid or expired (401)")
+	}
+	if resp.StatusCode == 402 {
+		return nil, "", 0, fmt.Errorf("credits exhausted (402)")
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return nil, "", 0, fmt.Errorf("gateway error (%d): %s", resp.StatusCode, string(b))
+	}
+
+	var data SearchGatewayResponse
+	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+		return nil, "", 0, err
+	}
+
+	return data.Sources, data.SearchedAt, data.RemainingCredits, nil
+}
+
+func formatSearchContextForLLM(sources []SearchSourceItem, searchedAt string) string {
+	if len(sources) == 0 {
+		return ""
+	}
+
+	refTime := time.Now().Format("2006-01-02 15:04:05")
+	if searchedAt != "" {
+		refTime = searchedAt
+	}
+
+	var buf strings.Builder
+	buf.WriteString(fmt.Sprintf("\n\n[Web Search Results | Current Time: %s]\n", refTime))
+
+	for i, item := range sources {
+		buf.WriteString(fmt.Sprintf("Source [%d]:\n", i+1))
+		buf.WriteString(fmt.Sprintf("Title: %s\n", item.Title))
+		if item.PublishedDate != "" {
+			buf.WriteString(fmt.Sprintf("Published Date: %s\n", item.PublishedDate))
+		}
+		buf.WriteString(fmt.Sprintf("URL: %s\n", item.URL))
+		buf.WriteString(fmt.Sprintf("Content: %s\n\n", item.Snippet))
+	}
+
+	buf.WriteString("Instructions: You have access to real-time search results above. Answer the user prompt accurately based on these sources if relevant. Cite sources individually using separate brackets like [1] or [1][2] (do NOT combine them like [1, 2]).\n")
+
+	return buf.String()
+}
+
+func apiSearchCreditsHandler(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("key")
+	if key == "" {
+		http.Error(w, "missing search key", http.StatusBadRequest)
+		return
+	}
+
+	req, err := http.NewRequest("GET", searchGatewayURL+"/v1/user/credits", nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, resp.Body)
 }

@@ -16,9 +16,9 @@ import "@xterm/xterm/css/xterm.css";
 import {
     initWebSearch,
     isWebSearchActive,
-    performWebSearch,
     clearSearchSources,
     getSearchSources,
+    setSearchSources,
     linkifyCitations,
     loadSearchSettings,
     saveSearchSettings,
@@ -772,6 +772,11 @@ async function send() {
     const userBubbleRow = chatBox.lastElementChild;
     SideTracker.track(userBubbleRow);
 
+    // loading tips
+    const loadingTextSpan = loading.querySelector("span");
+    if (loadingTextSpan) {
+        loadingTextSpan.innerText = isWebSearchActive() ? "Searching the web..." : "Thinking...";
+    }
     loading.classList.remove("hidden");
 
     chatBox.scrollTop = chatBox.scrollHeight;
@@ -791,55 +796,55 @@ async function send() {
 
     chatAbortController = new AbortController();
 
-    // ==================== 🌐 联网搜索执行拦截 ====================
-    let webSearchContext = "";
-    const loadingTextSpan = loading.querySelector("span");
-
-    if (isWebSearchActive() && text) {
-        try {
-            if (loadingTextSpan) {
-                loadingTextSpan.innerText = "Searching the web...";
-            }
-            webSearchContext = await performWebSearch(text, chatAbortController.signal);
-        } catch (searchErr) {
-            // 搜索失败（401/402/取消）：撤回刚上屏的用户气泡，并把字和图片退回输入框
-            if (userBubbleRow) {
-                userBubbleRow.remove();
-                const idx = SideTracker.bubbles.indexOf(userBubbleRow);
-                if (idx > -1) SideTracker.bubbles.splice(idx, 1);
-            }
-
-            input.value = text;
-            input.dispatchEvent(new Event("input")); // 自动恢复多行输入框高度
-            if (imageToSend) {
-                currentImageBase64 = imageToSend;
-                imagePreview.src = imageToSend;
-                imagePreviewWrapper.classList.remove("hidden");
-            }
-
-            loading.classList.add("hidden");
-            if (loadingTextSpan) {
-                loadingTextSpan.innerText = "Thinking...";
-            }
-            sendBtn.classList.remove("is-loading");
-            sendBtn.innerHTML = SEND_ICON_HTML;
-            chatAbortController = null;
-            if (openParserBtn) {
-                openParserBtn.classList.remove("opacity-40", "pointer-events-none", "cursor-not-allowed");
-            }
-
-            if (searchErr.name !== "AbortError") {
-                console.error("Web search failed:", searchErr);
-                alert("Web Search Error: " + searchErr.message);
-            }
-            return;
-        } finally {
-            // 搜索完成，无缝切回普通的模型推理提示
-            if (loadingTextSpan) {
-                loadingTextSpan.innerText = "Thinking...";
-            }
-        }
-    }
+    /*  // ==================== 🌐 联网搜索执行拦截 ====================
+     let webSearchContext = "";
+     const loadingTextSpan = loading.querySelector("span");
+ 
+     if (isWebSearchActive() && text) {
+         try {
+             if (loadingTextSpan) {
+                 loadingTextSpan.innerText = "Searching the web...";
+             }
+             webSearchContext = await performWebSearch(text, chatAbortController.signal);
+         } catch (searchErr) {
+             // 搜索失败（401/402/取消）：撤回刚上屏的用户气泡，并把字和图片退回输入框
+             if (userBubbleRow) {
+                 userBubbleRow.remove();
+                 const idx = SideTracker.bubbles.indexOf(userBubbleRow);
+                 if (idx > -1) SideTracker.bubbles.splice(idx, 1);
+             }
+ 
+             input.value = text;
+             input.dispatchEvent(new Event("input")); // 自动恢复多行输入框高度
+             if (imageToSend) {
+                 currentImageBase64 = imageToSend;
+                 imagePreview.src = imageToSend;
+                 imagePreviewWrapper.classList.remove("hidden");
+             }
+ 
+             loading.classList.add("hidden");
+             if (loadingTextSpan) {
+                 loadingTextSpan.innerText = "Thinking...";
+             }
+             sendBtn.classList.remove("is-loading");
+             sendBtn.innerHTML = SEND_ICON_HTML;
+             chatAbortController = null;
+             if (openParserBtn) {
+                 openParserBtn.classList.remove("opacity-40", "pointer-events-none", "cursor-not-allowed");
+             }
+ 
+             if (searchErr.name !== "AbortError") {
+                 console.error("Web search failed:", searchErr);
+                 alert("Web Search Error: " + searchErr.message);
+             }
+             return;
+         } finally {
+             // 搜索完成，无缝切回普通的模型推理提示
+             if (loadingTextSpan) {
+                 loadingTextSpan.innerText = "Thinking...";
+             }
+         }
+     } */
 
     try {
         const response = await fetch("/api/chat", {
@@ -848,7 +853,8 @@ async function send() {
             signal: chatAbortController.signal,
             body: JSON.stringify({
                 message: (text || "\u200B"),
-                search_context: webSearchContext,
+                enable_search: isWebSearchActive(),
+                search_key: localStorage.getItem("custom_search_key") || "",
                 // Strip "data:image/jpeg;base64," prefix and send base64 data only
                 image: imageToSend ? imageToSend.split(",")[1] : null,
                 custom_url: localStorage.getItem("custom_api_url") || "",
@@ -916,6 +922,17 @@ async function send() {
 
 // Core stream chunk handlers
 const streamChunkHandlers = {
+    sources: (json, ctx) => {
+        setSearchSources(json.sources);
+        const creditsCount = document.getElementById("credits-count");
+        if (creditsCount && json.remaining_credits !== undefined) {
+            creditsCount.innerText = json.remaining_credits;
+        }
+        const loadingTextSpan = loading.querySelector("span");
+        if (loadingTextSpan) {
+            loadingTextSpan.innerText = "Thinking...";
+        }
+    },
     model: (json, ctx) => {
         ctx.modelName = json.model.split("/").pop().split("\\").pop();
     },
