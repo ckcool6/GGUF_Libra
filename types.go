@@ -31,10 +31,11 @@ type PromptItem struct {
 }
 
 type reqBody struct {
-	Message       string `json:"message"`
-	SearchContext string `json:"search_context"`
-	EnableSearch  bool   `json:"enable_search"`
-	SearchKey     string `json:"search_key"`
+	Message                string `json:"message"`
+	SearchContext          string `json:"search_context"`
+	EnableSearch           bool   `json:"enable_search"`
+	SearchKey              string `json:"search_key"`
+	CustomSearchGatewayUrl string `json:"custom_search_gateway_url"`
 	// Receives the base64-encoded image sent from the frontend.
 	Image              string `json:"image"`
 	CustomUrl          string `json:"custom_url"`

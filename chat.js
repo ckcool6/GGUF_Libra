@@ -855,6 +855,7 @@ async function send() {
                 message: (text || "\u200B"),
                 enable_search: isWebSearchActive(),
                 search_key: localStorage.getItem("custom_search_key") || "",
+                custom_search_gateway_url: localStorage.getItem("custom_search_gateway_url") || "",
                 // Strip "data:image/jpeg;base64," prefix and send base64 data only
                 image: imageToSend ? imageToSend.split(",")[1] : null,
                 custom_url: localStorage.getItem("custom_api_url") || "",

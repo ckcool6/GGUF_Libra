@@ -13,6 +13,7 @@ let isWebSearchEnabled = localStorage.getItem("enable_web_search") === "true";
 // DOM references
 let webSearchBtn = null;
 let customSearchKeyInput = null;
+let customSearchUrlInput = null;
 let creditsBadge = null;
 let creditsCount = null;
 
@@ -33,6 +34,7 @@ function formatPublishedDate(rawDate) {
 export function initWebSearch() {
     webSearchBtn = document.getElementById("web-search-btn");
     customSearchKeyInput = document.getElementById("custom-search-key");
+    customSearchUrlInput = document.getElementById("custom-search-url");
     creditsBadge = document.getElementById("credits-badge");
     creditsCount = document.getElementById("credits-count");
 
@@ -104,9 +106,11 @@ function updateWebSearchBtnUI() {
  */
 export function loadSearchSettings() {
     const savedKey = localStorage.getItem("custom_search_key") || "";
-    if (customSearchKeyInput) {
-        customSearchKeyInput.value = savedKey;
-    }
+    const savedGateway = localStorage.getItem("custom_search_gateway_url") || "";
+
+    if (customSearchKeyInput) customSearchKeyInput.value = savedKey;
+    if (customSearchUrlInput) customSearchUrlInput.value = savedGateway;
+
     fetchUserCredits(savedKey);
 }
 
@@ -116,6 +120,9 @@ export function loadSearchSettings() {
 export function saveSearchSettings() {
     if (customSearchKeyInput) {
         localStorage.setItem("custom_search_key", customSearchKeyInput.value.trim());
+    }
+    if (customSearchUrlInput) {
+        localStorage.setItem("custom_search_gateway_url", customSearchUrlInput.value.trim());
     }
 }
 
@@ -128,9 +135,15 @@ export async function fetchUserCredits(searchKey) {
         return;
     }
 
-    try {
-        const res = await fetch(`/api/search/credits?key=${encodeURIComponent(searchKey)}`);
+    const savedGateway = localStorage.getItem("custom_search_gateway_url") || "";
 
+    try {
+        let apiUrl = `/api/search/credits?key=${encodeURIComponent(searchKey)}`;
+        if (savedGateway) {
+            apiUrl += `&gateway_url=${encodeURIComponent(savedGateway)}`;
+        }
+
+        const res = await fetch(apiUrl);
         if (res.ok) {
             const data = await res.json();
             creditsCount.innerText = data.credits;

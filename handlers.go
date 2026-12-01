@@ -18,7 +18,14 @@ import (
 	"time"
 )
 
-const searchGatewayURL = "http://192.168.190.128:8000"
+const defaultSearchGatewayURL = "http://192.168.190.128:8000"
+
+func getSearchGatewayURL(customURL string) string {
+	if custom := strings.TrimSpace(customURL); custom != "" {
+		return strings.TrimRight(custom, "/")
+	}
+	return defaultSearchGatewayURL
+}
 
 // Dynamically retrieve the current model's maximum n_ctx context limit
 func getLlamaMaxCtx(customURL string) int {
@@ -76,7 +83,7 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 		logPrintln("====================== Web Search Debug Info ============================")
 		logPrintf("%s Performing web search for query: %s\n", tagInfo, body.Message)
 
-		sources, searchedAt, credits, sErr := performWebSearch(body.Message, body.SearchKey)
+		sources, searchedAt, credits, sErr := performWebSearch(body.Message, body.SearchKey, body.CustomSearchGatewayUrl)
 		if sErr != nil {
 			logPrintf("%s Web search failed: %v\n", tagWarn, sErr)
 		} else {
@@ -891,13 +898,15 @@ func truncateRunes(s string, maxLen int) string {
 }
 
 // web search
-func performWebSearch(query, searchKey string) ([]SearchSourceItem, string, int, error) {
+func performWebSearch(query, searchKey, customGatewayURL string) ([]SearchSourceItem, string, int, error) {
 	if searchKey == "" {
 		return nil, "", 0, fmt.Errorf("search key is empty")
 	}
 
+	gateway := getSearchGatewayURL(customGatewayURL)
+
 	reqData, _ := json.Marshal(map[string]string{"query": query})
-	req, err := http.NewRequest("POST", searchGatewayURL+"/v1/search", bytes.NewBuffer(reqData))
+	req, err := http.NewRequest("POST", gateway+"/v1/search", bytes.NewBuffer(reqData))
 	if err != nil {
 		return nil, "", 0, err
 	}
@@ -965,7 +974,9 @@ func apiSearchCreditsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, err := http.NewRequest("GET", searchGatewayURL+"/v1/user/credits", nil)
+	gateway := getSearchGatewayURL(r.URL.Query().Get("gateway_url"))
+
+	req, err := http.NewRequest("GET", gateway+"/v1/user/credits", nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
