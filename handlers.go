@@ -454,16 +454,28 @@ func drainAndClose(resp *http.Response) {
 }
 
 // Helper: Dispatch an erase action for a specific slot ID
-func eraseSingleSlot(baseURL string, slotID int) {
-	req, err := http.NewRequest("POST", fmt.Sprintf("%s/slots/%d?action=erase", baseURL, slotID), nil)
+func eraseSingleSlot(baseURL string, slotID int) bool {
+	eraseURL := fmt.Sprintf("%s/slots/%d?action=erase", baseURL, slotID)
+	req, err := http.NewRequest("POST", eraseURL, nil)
 	if err != nil {
-		return
+		logPrintf("%s [KV Cache] Failed to create erase request for slot %d: %v\n", tagError, slotID, err)
+		return false
 	}
+
 	resp, err := httpTimeoutClient.Do(req)
 	if err != nil {
-		return
+		logPrintf("%s [KV Cache] Erase slot %d network error: %v\n", tagWarn, slotID, err)
+		return false
 	}
-	drainAndClose(resp)
+	defer drainAndClose(resp)
+
+	if resp.StatusCode == http.StatusOK {
+		logPrintf("%s [KV Cache] Successfully erased KV cache for slot %d (HTTP 200)\n", tagOK, slotID)
+		return true
+	}
+
+	logPrintf("%s [KV Cache] Failed to erase slot %d (HTTP status: %d)\n", tagWarn, slotID, resp.StatusCode)
+	return false
 }
 
 // Dynamically query and erase llama.cpp KV cache across all available slots
@@ -479,6 +491,12 @@ func eraseAllLlamaSlots(customURL string) {
 		// Retrieve all active slot states
 		resp, err := httpTimeoutClient.Get(baseURL + "/slots")
 		if err != nil || resp.StatusCode != http.StatusOK {
+			status := 0
+			if resp != nil {
+				status = resp.StatusCode
+				drainAndClose(resp)
+			}
+			logPrintf("%s [KV Cache] Fetch /slots returned HTTP %d or error (%v). Falling back...\n", tagWarn, status, err)
 			// Fallback: attempt to erase default slot 0 if /slots endpoint is unreachable
 			eraseSingleSlot(baseURL, 0)
 			return
@@ -490,14 +508,26 @@ func eraseAllLlamaSlots(customURL string) {
 		}
 
 		if err := json.NewDecoder(resp.Body).Decode(&slots); err != nil || len(slots) == 0 {
+			logPrintf("%s [KV Cache] Empty slots list or JSON decode failed. Falling back...\n", tagWarn)
 			// Fallback: attempt to erase default slot 0 if decode fails or empty
 			eraseSingleSlot(baseURL, 0)
 			return
 		}
 
 		// Iterate through and erase each active slot
+		successCount := 0
 		for _, s := range slots {
-			eraseSingleSlot(baseURL, s.ID)
+			if eraseSingleSlot(baseURL, s.ID) {
+				successCount++
+			}
+		}
+
+		if successCount == len(slots) {
+			logPrintf("%s [KV Cache] Successfully cleared KV cache for %d/%d slot(s)\n", tagOK, successCount, len(slots))
+		} else if successCount == 0 {
+			logPrintf("%s [KV Cache] Failed to clear KV cache for any slot(s) (0/%d)\n", tagWarn, len(slots))
+		} else {
+			logPrintf("%s [KV Cache] Partially cleared KV cache (%d/%d slot(s))\n", tagWarn, successCount, len(slots))
 		}
 	}()
 }
