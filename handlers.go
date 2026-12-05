@@ -83,13 +83,16 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 		logPrintln("====================== Web Search Debug Info ============================")
 		logPrintf("%s Performing web search for query: %s\n", tagInfo, body.Message)
 
-		sources, searchedAt, credits, sErr := performWebSearch(body.Message, body.SearchKey, body.CustomSearchGatewayUrl)
+		sources, searchedAt, credits, optQuery, sErr := performWebSearch(body.Message, body.SearchKey, body.CustomSearchGatewayUrl)
 		if sErr != nil {
 			logPrintf("%s Web search failed: %v\n", tagWarn, sErr)
 		} else {
 			searchSources = sources
 			remainingCredits = credits
 			body.SearchContext = formatSearchContextForLLM(sources, searchedAt)
+			if optQuery != "" {
+				logPrintf("%s Extracted keywords: \033[90m[%s]\033[0m\n", tagInfo, optQuery)
+			}
 			logPrintf("%s Web search successful, fetched %d source(s), credits remaining: %d\n", tagOK, len(sources), credits)
 		}
 		logPrintln("=========================================================================")
@@ -928,9 +931,9 @@ func truncateRunes(s string, maxLen int) string {
 }
 
 // web search
-func performWebSearch(query, searchKey, customGatewayURL string) ([]SearchSourceItem, string, int, error) {
+func performWebSearch(query, searchKey, customGatewayURL string) ([]SearchSourceItem, string, int, string, error) {
 	if searchKey == "" {
-		return nil, "", 0, fmt.Errorf("search key is empty")
+		return nil, "", 0, "", fmt.Errorf("search key is empty")
 	}
 
 	gateway := getSearchGatewayURL(customGatewayURL)
@@ -938,7 +941,7 @@ func performWebSearch(query, searchKey, customGatewayURL string) ([]SearchSource
 	reqData, _ := json.Marshal(map[string]string{"query": query})
 	req, err := http.NewRequest("POST", gateway+"/v1/search", bytes.NewBuffer(reqData))
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, "", err
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -946,27 +949,27 @@ func performWebSearch(query, searchKey, customGatewayURL string) ([]SearchSource
 
 	resp, err := httpTimeoutClient.Do(req)
 	if err != nil {
-		return nil, "", 0, fmt.Errorf("network error: %w", err)
+		return nil, "", 0, "", fmt.Errorf("network error: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == 401 {
-		return nil, "", 0, fmt.Errorf("search key invalid or expired (401)")
+		return nil, "", 0, "", fmt.Errorf("search key invalid or expired (401)")
 	}
 	if resp.StatusCode == 402 {
-		return nil, "", 0, fmt.Errorf("credits exhausted (402)")
+		return nil, "", 0, "", fmt.Errorf("credits exhausted (402)")
 	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return nil, "", 0, fmt.Errorf("gateway error (%d): %s", resp.StatusCode, string(b))
+		return nil, "", 0, "", fmt.Errorf("gateway error (%d): %s", resp.StatusCode, string(b))
 	}
 
 	var data SearchGatewayResponse
 	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, "", err
 	}
 
-	return data.Sources, data.SearchedAt, data.RemainingCredits, nil
+	return data.Sources, data.SearchedAt, data.RemainingCredits, data.OptimizedQuery, nil
 }
 
 func formatSearchContextForLLM(sources []SearchSourceItem, searchedAt string) string {

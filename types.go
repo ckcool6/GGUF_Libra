@@ -84,4 +84,5 @@ type SearchGatewayResponse struct {
 	Sources          []SearchSourceItem `json:"sources"`
 	SearchedAt       string             `json:"searched_at"`
 	RemainingCredits int                `json:"remaining_credits"`
+	OptimizedQuery   string             `json:"optimized_query"`
 }
