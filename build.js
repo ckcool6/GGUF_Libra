@@ -132,23 +132,28 @@ console.log(`${TAG.info} Copied directory: dist/`);
 copyIfExists('system_prompt.yaml', RELEASE_DIR);
 copyIfExists('chain_history.json', RELEASE_DIR);
 
-// create empty data.bin 
+// Create empty data.bin 
 const dataBinPath = path.join(RELEASE_DIR, 'data.bin');
 fs.writeFileSync(dataBinPath, Buffer.alloc(0));
 console.log(`${TAG.ok} Created empty data.bin placeholder in release directory`);
 
-// 4. Compile Python parser into standalone executable
-console.log(`\n${TAG.info} Compiling Python parser to standalone executable...`);
-const targetParserPy = path.join(RELEASE_DIR, 'parser_py');
+// 4. Compile Python parser into directory mode
+console.log(`\n${TAG.info} Compiling Python parser to standalone directory...`);
 const parserPyDir = path.join(__dirname, 'parser_py');
+const targetParserPy = path.join(RELEASE_DIR, 'parser_py');
 
 run('uv sync', parserPyDir);
 
-// Output parser.exe directly into release/parser_py
+// Output directly to RELEASE_DIR; PyInstaller will generate release/parser/
 run(
-    `uv run pyinstaller --onefile --console --clean --icon=NONE --distpath "${targetParserPy}" --name parser main.py`,
+    `uv run pyinstaller --onedir --console --clean --icon=NONE --distpath "${RELEASE_DIR}" --name parser main.py`,
     parserPyDir
 );
+
+// Rename generated release/parser directory to release/parser_py
+fs.renameSync(path.join(RELEASE_DIR, 'parser'), targetParserPy);
+
+console.log(`${TAG.ok} Python parser ready at: ${targetParserPy}`);
 
 console.log(`\n${c.bold}================ Build Completed Successfully ================${c.reset}`);
 console.log(`
@@ -159,6 +164,5 @@ release/
 ├── system_prompt.yaml
 ├── chain_history.json
 ├── dist/                  (bundled frontend assets)
-└── parser_py/
-    └── parser.exe         (standalone Python binary, zero dependencies required)
+└── parser_py/             (Python parser standalone runtime)
 `);
