@@ -39,8 +39,7 @@ all: init frontend backend assets parser
 	@printf "├── system_prompt.yaml\n"
 	@printf "├── chain_history.json\n"
 	@printf "├── dist/                  (bundled frontend assets)\n"
-	@printf "└── parser_py/\n"
-	@printf "    └── parser             (standalone Python binary, zero dependencies required)\n\n"
+	@printf "└── parser_py/             (Python parser standalone runtime)\n\n"
 
 # 0. Clean and initialize release directory
 init:
@@ -79,12 +78,12 @@ assets:
 	@touch $(RELEASE_DIR)/data.bin
 	@printf "$(TAG_OK) Created empty data.bin placeholder in release directory\n"
 
-# 4. Compile Python parser into standalone executable (uv + pyinstaller)
+# 4. Compile Python parser into directory mode (uv + pyinstaller)
 parser:
-	@printf "\n$(TAG_INFO) Compiling Python parser to standalone executable...\n"
-	@mkdir -p $(TARGET_PARSER_DIR)
+	@printf "\n$(TAG_INFO) Compiling Python parser to standalone directory...\n"
 	cd $(PARSER_SRC_DIR) && uv sync
-	cd $(PARSER_SRC_DIR) && uv run pyinstaller --onefile --console --clean --icon=NONE --distpath "$(TARGET_PARSER_DIR)" --name parser main.py
+	cd $(PARSER_SRC_DIR) && uv run pyinstaller --onedir --console --clean --icon=NONE --distpath "$(CURDIR)/$(RELEASE_DIR)" --name parser main.py
+	@mv $(CURDIR)/$(RELEASE_DIR)/parser $(TARGET_PARSER_DIR)
 	@rm -rf $(PARSER_SRC_DIR)/build $(PARSER_SRC_DIR)/*.spec
 	@printf "$(TAG_OK) Python parser compiled successfully.\n"
 
