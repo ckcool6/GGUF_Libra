@@ -3,17 +3,11 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/ckcool6/GGUF_Libra/actions/workflows/release.yaml">
-    <img src="https://img.shields.io/github/actions/workflow/status/ckcool6/GGUF_Libra/release.yaml?label=Build%20and%20Release" alt="Build Status" />
-  </a>
+  <a href="https://github.com/ckcool6/GGUF_Libra/actions/workflows/release.yaml"><img src="https://github.com/ckcool6/GGUF_Libra/actions/workflows/release.yaml/badge.svg" alt="Build and Release"></a>
   <a href="https://github.com/ckcool6/GGUF_Libra/releases"><img src="https://img.shields.io/github/v/release/ckcool6/GGUF_Libra" alt="Release"></a>
   <a href="https://github.com/ckcool6/GGUF_Libra/blob/main/LICENSE"><img src="https://img.shields.io/github/license/ckcool6/GGUF_Libra" alt="License"></a>
-   <a href="https://github.com/ckcool6/GGUF_Libra/network/members">
-    <img src="https://img.shields.io/github/forks/ckcool6/GGUF_Libra" alt="GitHub Forks" />
-  </a>
-  <a href="https://github.com/ckcool6/GGUF_Libra/stargazers">
-    <img src="https://img.shields.io/github/stars/ckcool6/GGUF_Libra" alt="GitHub Stars" />
-  </a>
+  <a href="https://github.com/ckcool6/GGUF_Libra/network/members"><img src="https://img.shields.io/github/forks/ckcool6/GGUF_Libra" alt="GitHub Forks"></a>
+  <a href="https://github.com/ckcool6/GGUF_Libra/stargazers"><img src="https://img.shields.io/github/stars/ckcool6/GGUF_Libra" alt="GitHub Stars"></a>
 </p>
 
 <h1>GGUF Libra - A Non-linear LLM chat client</h1>
