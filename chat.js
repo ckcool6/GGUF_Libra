@@ -1398,7 +1398,7 @@ function createNotebookBar() {
 
             <button class="switch-btn flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#1C1B1A] border border-gray-200/90 dark:border-[#282726] text-gray-700 dark:text-[#CECDC3] hover:text-rose-600 dark:hover:text-[#D14D41] hover:border-rose-300 dark:hover:border-[#D14D41]/30 hover:bg-rose-50/60 dark:hover:bg-[#AF3029]/10 shadow-xs active:scale-[0.98] transition-all">
                 <span>${SWITCH_MAIN_HTML}</span>
-                <span>Switch to main</span>
+                <span>Discard</span>
             </button>
 
             <div class="relative inline-block">
@@ -1713,7 +1713,7 @@ function createNotebookBar() {
         if (!await showConfirm("Are you sure you want to discard the current side branch?")) return;
 
         try {
-            switchBtn.innerHTML = `<span class="text-rose-500 animate-spin">${LOADING_HTML}</span> switching...`;
+            switchBtn.innerHTML = `<span class="text-rose-500 animate-spin">${LOADING_HTML}</span> Discarding...`;
 
             const res = await fetch("/api/switch-side-to-main", {
                 method: "POST",
@@ -1736,7 +1736,7 @@ function createNotebookBar() {
             }
         } catch (e) {
             alert(e.message);
-            switchBtn.innerHTML = `<span class="text-rose-500 font-bold">×</span> switch`;
+            switchBtn.innerHTML = `<span class="text-rose-500 font-bold">×</span> Discard`;
         }
     });
 
