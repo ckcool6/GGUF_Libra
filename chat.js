@@ -1440,10 +1440,11 @@ function createNotebookBar() {
         </div>
     `;
 
+    const isSide = SideTracker.isSide();
+
     // Archive event
     const archiveBtn = notebookBar.querySelector(".archive-btn");
-
-    if (SideTracker.isSide() && archiveBtn) {
+    if (isSide && archiveBtn) {
         archiveBtn.classList.add("hidden");
     }
 
@@ -1696,12 +1697,18 @@ function createNotebookBar() {
 
     // Bind Merge event
     const mergeBtn = notebookBar.querySelector(".merge-btn");
+    if (!isSide && mergeBtn) {
+        mergeBtn.classList.add("hidden");
+    }
     mergeBtn.addEventListener("click", async () => {
         await handleMergeAction(mergeBtn);
     });
 
     // switch-side-to-main event
     const switchBtn = notebookBar.querySelector(".switch-btn");
+    if (!isSide && switchBtn) {
+        switchBtn.classList.add("hidden");
+    }
     switchBtn.addEventListener("click", async () => {
         if (!await showConfirm("Are you sure you want to discard the current side branch?")) return;
 
