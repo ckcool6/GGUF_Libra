@@ -40,7 +40,7 @@ const (
 	tagDone  = "\033[1;32m[DONE]\033[0m"
 )
 
-var isNoWebUI bool
+var isHeadless bool
 
 // ==================== SYSTEM LOG CAPTURE & BROADCAST ====================
 
@@ -344,7 +344,7 @@ func cancelExitCountdown() {
 }
 
 func startExitCountdown() {
-	if isNoWebUI {
+	if isHeadless {
 		return
 	}
 
@@ -388,7 +388,7 @@ func main() {
 	}
 
 	portStr := flag.String("port", defaultPort, "Server listen port (set to 0 for random port)")
-	noWebUI := flag.Bool("noWebUI", false, "Run without opening Web UI in browser and disable auto-exit")
+	headless := flag.Bool("headless", false, "Keep console visible and disable browser launch & auto-exit")
 	showVersion := flag.Bool("version", false, "Print version information and exit")
 	flag.Parse()
 
@@ -398,9 +398,9 @@ func main() {
 		return
 	}
 
-	isNoWebUI = *noWebUI
+	isHeadless = *headless
 
-	if !*noWebUI {
+	if !*headless {
 		platform.HideConsoleWindow()
 	}
 
@@ -436,7 +436,7 @@ func main() {
 
 	logPrintf("%s Server started, please open in browser: \033[1;34m%s\033[0m\n", tagInfo, serverURL)
 
-	if !*noWebUI {
+	if !*headless {
 		// default mode
 		exitTimer = time.AfterFunc(15*time.Second, func() {
 			liveMu.Lock()
@@ -452,7 +452,7 @@ func main() {
 			openBrowser(serverURL)
 		}()
 	} else {
-		logPrintf("%s Running in --noWebUI mode (browser launch & auto-exit disabled)\n", tagInfo)
+		logPrintf("%s Running in --headless mode (browser launch & auto-exit disabled)\n", tagInfo)
 	}
 
 	if err := http.Serve(listener, nil); err != nil {
