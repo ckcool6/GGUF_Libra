@@ -5,12 +5,10 @@
   </h1>
 
   <p>
-    <a href="https://github.com/ckcool6/GGUF_Libra/actions/workflows/release.yaml"><img src="https://img.shields.io/github/actions/workflow/status/ckcool6/GGUF_Libra/release.yaml?event=push&style=flat-square&logo=githubactions&logoColor=white&label=CI&labelColor=1f2328" alt="CI/CD Status"></a>
+    <a href="https://github.com/ckcool6/GGUF_Libra/actions/workflows/release.yaml"><img src="https://img.shields.io/github/actions/workflow/status/ckcool6/GGUF_Libra/release.yaml?event=push&style=flat-square&logo=githubactions&logoColor=white&label=build&labelColor=1f2328" alt="Build Status"></a>
     <a href="https://github.com/ckcool6/GGUF_Libra/releases"><img src="https://img.shields.io/github/v/release/ckcool6/GGUF_Libra?style=flat-square&logo=github&labelColor=1f2328&color=blue" alt="Release"></a>
     <a href="https://github.com/ckcool6/GGUF_Libra/releases"><img src="https://img.shields.io/github/downloads/ckcool6/GGUF_Libra/total?style=flat-square&logo=github&labelColor=1f2328&color=brightgreen" alt="Downloads"></a>
-    <a href="https://github.com/ckcool6/GGUF_Libra/commits"><img src="https://img.shields.io/github/last-commit/ckcool6/GGUF_Libra?style=flat-square&logo=git&labelColor=1f2328&color=purple" alt="Last Commit"></a>
-    <a href="https://github.com/ckcool6/GGUF_Libra/blob/main/LICENSE"><img src="https://img.shields.io/github/license/ckcool6/GGUF_Libra?style=flat-square&labelColor=1f2328&color=orange" alt="License"></a>
-    <a href="https://github.com/ckcool6/GGUF_Libra/stargazers"><img src="https://img.shields.io/github/stars/ckcool6/GGUF_Libra?style=flat-square&logo=github&labelColor=1f2328&color=yellow" alt="Stars"></a>
+    <a href="https://github.com/ckcool6/GGUF_Libra/blob/main/LICENSE"><img src="https://img.shields.io/github/license/ckcool6/GGUF_Libra?style=flat-square&labelColor=1f2328&color=purple" alt="License"></a>
   </p>
 
   <p>
@@ -19,7 +17,6 @@
     <img src="https://img.shields.io/badge/Powered%20by-llama.cpp-ff6f00?style=flat-square&labelColor=1f2328" alt="Powered by">
   </p>
 </div>
-
 <h1>GGUF Libra - A Non-linear LLM chat client</h1>
 
 ## What is this
