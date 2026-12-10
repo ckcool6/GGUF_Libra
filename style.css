@@ -519,3 +519,464 @@ img.emoji {
 .dark-mode-active #prompt-select-menu::-webkit-scrollbar-thumb:hover {
     background-color: rgba(255, 255, 255, 0.35);
 }
+
+/* ========================================================================== */
+/* WALLPAPER & MODERN FLAT GLASSMORPHISM                                      */
+/* ========================================================================== */
+
+/* 1. Base Layout */
+body.has-wallpaper {
+    background-color: transparent;
+}
+
+body.has-wallpaper header,
+body.has-wallpaper footer {
+    background-color: transparent;
+    border-color: transparent;
+}
+
+/* 2. Header Brand Pill, Status Pill & Right Action Toolbar */
+body.has-wallpaper header>div:first-child>div:first-child,
+body.has-wallpaper header div.rounded-full,
+body.has-wallpaper header>div:last-child {
+    background-color: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(22px) saturate(125%);
+    -webkit-backdrop-filter: blur(22px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05);
+}
+
+body.has-wallpaper header>div:first-child>div:first-child {
+    padding: 2px 12px;
+    border-radius: 9999px;
+}
+
+body.has-wallpaper header>div:last-child {
+    padding: 3px 8px;
+    border-radius: 9999px;
+}
+
+.dark-mode-active.has-wallpaper header>div:first-child>div:first-child,
+.dark-mode-active.has-wallpaper header div.rounded-full,
+.dark-mode-active.has-wallpaper header>div:last-child {
+    background-color: rgba(22, 21, 20, 0.68);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.22);
+}
+
+body.has-wallpaper #token-usage:not([class*="AF3029"]) {
+    color: #27272a;
+    font-weight: 500;
+}
+
+.dark-mode-active.has-wallpaper #token-usage:not([class*="AF3029"]) {
+    color: #e4e4e7;
+}
+
+body.has-wallpaper header>div:last-child>button,
+body.has-wallpaper header>div:last-child #prompt-select-btn {
+    color: #18181b;
+}
+
+body.has-wallpaper header>div:last-child>button:hover,
+body.has-wallpaper header>div:last-child #prompt-select-btn:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+}
+
+.dark-mode-active.has-wallpaper header>div:last-child>button,
+.dark-mode-active.has-wallpaper header>div:last-child #prompt-select-btn {
+    color: #f4f4f5;
+}
+
+.dark-mode-active.has-wallpaper header>div:last-child>button:hover,
+.dark-mode-active.has-wallpaper header>div:last-child #prompt-select-btn:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+/* 3. Avatars */
+body.has-wallpaper .user-avatar-node,
+body.has-wallpaper .ai-avatar-node {
+    border: none;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+
+/* 4. Chat Bubbles (扁平匀净磨砂，无立体倒角) */
+body.has-wallpaper #chat-box .ai-bubble,
+body.has-wallpaper #chat-box .user-bubble {
+    background-color: rgba(255, 255, 255, 0.74);
+    backdrop-filter: blur(24px) saturate(125%);
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    color: #111827;
+    text-shadow: none;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+}
+
+.dark-mode-active.has-wallpaper #chat-box .ai-bubble,
+.dark-mode-active.has-wallpaper #chat-box .user-bubble {
+    background-color: rgba(22, 21, 20, 0.68);
+    backdrop-filter: blur(24px) saturate(125%);
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #f4f4f5;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+}
+
+/* 5. Loading Pill */
+body.has-wallpaper #ai-loading-template {
+    margin-bottom: 0.75rem;
+}
+
+body.has-wallpaper #ai-loading-template .ai-bubble {
+    padding: 6px 14px;
+    border-radius: 9999px;
+    font-size: 12.5px;
+    width: fit-content;
+    gap: 7px;
+    opacity: 1;
+    background-color: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(20px) saturate(125%);
+    -webkit-backdrop-filter: blur(20px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+    color: #18181b;
+    font-weight: 500;
+}
+
+.dark-mode-active.has-wallpaper #ai-loading-template .ai-bubble {
+    background-color: rgba(22, 21, 20, 0.68);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+    color: #f4f4f5;
+}
+
+/* 6. Model & Speed Metadata (去边框、去阴影，退居视觉次级) */
+body.has-wallpaper div[id^="meta-"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: fit-content;
+    background-color: rgba(255, 255, 255, 0.62);
+    backdrop-filter: blur(18px) saturate(120%);
+    -webkit-backdrop-filter: blur(18px) saturate(120%);
+    padding: 3px 9px;
+    margin-top: 6px;
+    border-radius: 8px;
+    border: none;
+    box-shadow: none;
+    color: #27272a;
+    font-weight: 500;
+}
+
+body.has-wallpaper div[id^="meta-"] span.bg-gray-100 {
+    background-color: rgba(0, 0, 0, 0.06);
+    color: #18181b;
+}
+
+.dark-mode-active.has-wallpaper div[id^="meta-"] {
+    background-color: rgba(22, 21, 20, 0.58);
+    border: none;
+    box-shadow: none;
+    color: #d4d4d8;
+}
+
+.dark-mode-active.has-wallpaper div[id^="meta-"] span.bg-gray-100 {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #f4f4f5;
+}
+
+/* 7. Summary Box */
+body.has-wallpaper .summary-box {
+    background-color: rgba(254, 250, 238, 0.78);
+    backdrop-filter: blur(24px) saturate(125%);
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    border: 1px dashed rgba(217, 119, 6, 0.55);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05);
+}
+
+body.has-wallpaper .summary-box .font-mono {
+    color: #b45309;
+    font-weight: 600;
+}
+
+body.has-wallpaper .summary-box .summary-content,
+body.has-wallpaper .summary-box textarea {
+    color: #18181b;
+    opacity: 1;
+}
+
+.dark-mode-active.has-wallpaper .summary-box {
+    background-color: rgba(24, 22, 18, 0.68);
+    backdrop-filter: blur(24px) saturate(125%);
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    border: 1px dashed rgba(245, 158, 11, 0.45);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.dark-mode-active.has-wallpaper .summary-box .font-mono {
+    color: #fbbf24;
+    font-weight: 600;
+}
+
+.dark-mode-active.has-wallpaper .summary-box .summary-content,
+.dark-mode-active.has-wallpaper .summary-box textarea {
+    color: #f4f4f5;
+    opacity: 1;
+}
+
+/* 8. Notebook Action Bar */
+body.has-wallpaper .notebook-bar button {
+    background-color: rgba(255, 255, 255, 0.68);
+    backdrop-filter: blur(18px) saturate(125%);
+    -webkit-backdrop-filter: blur(18px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    color: #18181b;
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar button {
+    background-color: rgba(24, 23, 22, 0.65);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    color: #e4e4e7;
+}
+
+body.has-wallpaper .notebook-bar .switch-btn:hover {
+    color: #e11d48;
+    background-color: rgba(254, 226, 226, 0.85);
+    border-color: rgba(244, 63, 94, 0.3);
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar .switch-btn:hover {
+    color: #fb7185;
+    background-color: rgba(159, 18, 57, 0.35);
+    border-color: rgba(251, 113, 133, 0.25);
+}
+
+body.has-wallpaper .notebook-bar .fork-side-btn:hover {
+    color: #059669;
+    background-color: rgba(209, 250, 229, 0.85);
+    border-color: rgba(16, 185, 129, 0.3);
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar .fork-side-btn:hover {
+    color: #34d399;
+    background-color: rgba(6, 95, 70, 0.35);
+    border-color: rgba(52, 211, 153, 0.25);
+}
+
+body.has-wallpaper .notebook-bar .summary-btn:hover {
+    color: #d97706;
+    background-color: rgba(254, 243, 199, 0.85);
+    border-color: rgba(245, 158, 11, 0.3);
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar .summary-btn:hover {
+    color: #fbbf24;
+    background-color: rgba(120, 53, 15, 0.35);
+    border-color: rgba(251, 191, 36, 0.25);
+}
+
+body.has-wallpaper .notebook-bar .merge-btn:hover {
+    color: #9333ea;
+    background-color: rgba(243, 232, 255, 0.85);
+    border-color: rgba(168, 85, 247, 0.3);
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar .merge-btn:hover {
+    color: #c084fc;
+    background-color: rgba(88, 28, 135, 0.35);
+    border-color: rgba(192, 132, 252, 0.25);
+}
+
+body.has-wallpaper .notebook-bar .archive-btn:hover {
+    color: #2563eb;
+    background-color: rgba(219, 234, 254, 0.85);
+    border-color: rgba(59, 130, 246, 0.3);
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar .archive-btn:hover {
+    color: #60a5fa;
+    background-color: rgba(30, 58, 138, 0.35);
+    border-color: rgba(96, 165, 250, 0.25);
+}
+
+/* Fork Options Popover */
+body.has-wallpaper .notebook-bar .fork-options-popover {
+    background-color: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(22px) saturate(130%);
+    -webkit-backdrop-filter: blur(22px) saturate(130%);
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.10);
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar .fork-options-popover {
+    background-color: rgba(24, 23, 22, 0.88);
+    border-color: rgba(255, 255, 255, 0.10);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+body.has-wallpaper .notebook-bar .fork-options-popover button {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    color: #18181b;
+    border-radius: 8px;
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar .fork-options-popover button {
+    color: #f4f4f5;
+}
+
+body.has-wallpaper .notebook-bar .fork-options-popover button:hover {
+    background-color: rgba(209, 250, 229, 0.8);
+    color: #059669;
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar .fork-options-popover button:hover {
+    background-color: rgba(6, 95, 70, 0.35);
+    color: #34d399;
+}
+
+/* 9. Footer Input Capsule, Branch Indicator & Disclaimer */
+body.has-wallpaper footer>div>div:last-of-type {
+    background-color: rgba(255, 255, 255, 0.75);
+    backdrop-filter: blur(24px) saturate(125%);
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.48);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
+}
+
+.dark-mode-active.has-wallpaper footer>div>div:last-of-type {
+    background-color: rgba(22, 21, 20, 0.70);
+    backdrop-filter: blur(24px) saturate(125%);
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+}
+
+body.has-wallpaper #user-input {
+    color: #111827;
+}
+
+body.has-wallpaper #user-input::placeholder {
+    color: #52525b;
+}
+
+.dark-mode-active.has-wallpaper #user-input {
+    color: #f4f4f5;
+}
+
+.dark-mode-active.has-wallpaper #user-input::placeholder {
+    color: #a1a1aa;
+}
+
+body.has-wallpaper footer label,
+body.has-wallpaper footer #web-search-btn.text-gray-400 {
+    color: #3f3f46;
+}
+
+.dark-mode-active.has-wallpaper footer label,
+.dark-mode-active.has-wallpaper footer #web-search-btn.dark\:text-\[\#878580\] {
+    color: #d4d4d8;
+}
+
+body.has-wallpaper #branch-indicator {
+    background-color: rgba(255, 255, 255, 0.70);
+    backdrop-filter: blur(18px) saturate(125%);
+    -webkit-backdrop-filter: blur(18px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    box-shadow: none;
+    font-weight: 600;
+}
+
+body.has-wallpaper #branch-indicator.text-amber-600 {
+    color: #b45309;
+}
+
+body.has-wallpaper #branch-indicator.text-emerald-600 {
+    color: #047857;
+}
+
+.dark-mode-active.has-wallpaper #branch-indicator {
+    background-color: rgba(22, 21, 20, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: none;
+}
+
+/* 免责声明去边框去阴影，保持轻量 */
+body.has-wallpaper footer .max-w-4xl {
+    text-align: center;
+}
+
+body.has-wallpaper footer p {
+    display: inline-block;
+    background-color: rgba(255, 255, 255, 0.58);
+    backdrop-filter: blur(16px) saturate(120%);
+    -webkit-backdrop-filter: blur(16px) saturate(120%);
+    padding: 2px 12px;
+    border-radius: 9999px;
+    border: none;
+    box-shadow: none;
+    color: #27272a;
+    font-weight: 500;
+}
+
+.dark-mode-active.has-wallpaper footer p {
+    background-color: rgba(22, 21, 20, 0.55);
+    border: none;
+    box-shadow: none;
+    color: #d4d4d8;
+}
+
+/* 10. Right Floating Action Buttons */
+body.has-wallpaper #edit-latest-ai-btn,
+body.has-wallpaper #open-parser-btn,
+body.has-wallpaper #open-logs-btn {
+    background-color: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(20px) saturate(125%);
+    -webkit-backdrop-filter: blur(20px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+    color: #18181b;
+}
+
+.dark-mode-active.has-wallpaper #edit-latest-ai-btn,
+.dark-mode-active.has-wallpaper #open-parser-btn,
+.dark-mode-active.has-wallpaper #open-logs-btn {
+    background-color: rgba(24, 23, 22, 0.68);
+    backdrop-filter: blur(20px) saturate(125%);
+    -webkit-backdrop-filter: blur(20px) saturate(125%);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+    color: #f4f4f5;
+}
+
+/* 11. Merged Branch Archive Entry Pill */
+body.has-wallpaper .archive-entry-btn {
+    background-color: rgba(255, 255, 255, 0.70);
+    backdrop-filter: blur(18px) saturate(125%);
+    -webkit-backdrop-filter: blur(18px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    color: #047857;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+body.has-wallpaper .archive-entry-btn:hover {
+    background-color: rgba(236, 253, 245, 0.85);
+}
+
+.dark-mode-active.has-wallpaper .archive-entry-btn {
+    background-color: rgba(22, 21, 20, 0.68);
+    backdrop-filter: blur(18px) saturate(125%);
+    -webkit-backdrop-filter: blur(18px) saturate(125%);
+    border: 1px solid rgba(52, 211, 153, 0.22);
+    color: #6ee7b7;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+.dark-mode-active.has-wallpaper .archive-entry-btn:hover {
+    background-color: rgba(6, 78, 59, 0.55);
+}

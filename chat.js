@@ -511,6 +511,7 @@ marked.setOptions({
 });
 
 window.onload = async () => {
+    initWallpaper();
     await initPromptSelect();
 
     const savedTheme = localStorage.getItem("theme");
@@ -646,7 +647,7 @@ async function loadHistory() {
                         const archiveEntry = document.createElement("div");
                         archiveEntry.className = "mt-2 px-2";
                         archiveEntry.innerHTML = `
-                            <button class="flex items-center gap-1.5 text-[11px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-400/5 px-2 py-1 rounded-lg border border-emerald-200/50 dark:border-emerald-500/20 hover:bg-emerald-100 dark:hover:bg-emerald-400/10 transition-all">
+                            <button class="archive-entry-btn flex items-center gap-1.5 text-[11px] font-mono text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/40 px-2.5 py-1 rounded-lg border border-emerald-200/70 dark:border-emerald-500/25 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-all">
                                 <span>📂</span> 
                                 <span>View ${m.archives.length} merged branch(es) under this node</span>
                             </button>
@@ -1119,8 +1120,13 @@ async function doForkSide(withSummary, preferredPromptId = null) {
         // 2. If no summary exists, generate one and prompt user for review
         if (!existingSummary) {
             const loadingNotice = document.createElement("div");
-            loadingNotice.className = "text-center my-3 text-xs text-amber-600 dark:text-amber-400 font-mono py-1";
-            loadingNotice.innerText = "Generating summary before branching...";
+            loadingNotice.className = "flex justify-center my-3";
+            loadingNotice.innerHTML = `
+                <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-mono text-amber-700 dark:text-amber-300 bg-amber-50/90 dark:bg-[#1C1B1A]/85 border border-amber-200/80 dark:border-amber-500/30 shadow-xs backdrop-blur-md">
+                    <span class="animate-spin">${LOADING_HTML}</span>
+                    <span>Generating summary before branching...</span>
+                </div>
+            `;
             chatBox.appendChild(loadingNotice);
             chatBox.scrollTop = chatBox.scrollHeight;
 
@@ -2112,7 +2118,6 @@ function refreshAvatarPreviews() {
 }
 
 document.getElementById("settings-btn").addEventListener("click", () => {
-
     loadSearchSettings();
 
     customUrlInput.value = localStorage.getItem("custom_api_url") || "";
@@ -2123,6 +2128,10 @@ document.getElementById("settings-btn").addEventListener("click", () => {
 
     tempUserAvatar = null;
     refreshAvatarPreviews();
+
+    // Reset temporary wallpaper state and sync slider
+    tempWallpaperData = null;
+
     modal.classList.remove("hidden");
 });
 
@@ -2140,7 +2149,6 @@ resetUserBtn.onclick = () => {
 };
 
 document.getElementById("save-settings").addEventListener("click", () => {
-
     saveSearchSettings();
 
     localStorage.setItem("custom_api_url", customUrlInput.value.trim());
@@ -2158,12 +2166,129 @@ document.getElementById("save-settings").addEventListener("click", () => {
         el.outerHTML = getUserAvatarHtml();
     });
 
+    // Persist wallpaper data and scrim level
+    if (tempWallpaperData !== null) {
+        if (tempWallpaperData === "") {
+            localStorage.removeItem("custom_wallpaper");
+        } else {
+            localStorage.setItem("custom_wallpaper", tempWallpaperData);
+        }
+    }
+
     modal.classList.add("hidden");
 });
 
 document.getElementById("close-settings").addEventListener("click", () => {
+    // Revert to saved wallpaper if cancelled without saving
+    const savedWallpaper = localStorage.getItem("custom_wallpaper") || "";
+    applyWallpaper(savedWallpaper);
+    tempWallpaperData = null;
+
     modal.classList.add("hidden");
 });
+
+// ==================== WALLPAPER ====================
+const wallpaperContainer = document.getElementById("wallpaper-container");
+const wallpaperImgEl = document.getElementById("wallpaper-img");
+const wallpaperOverlayEl = document.getElementById("wallpaper-overlay");
+
+const wallpaperInput = document.getElementById("upload-wallpaper-input");
+const clearWallpaperBtn = document.getElementById("clear-wallpaper-btn");
+
+let tempWallpaperData = null; // Stash new wallpaper data during settings modal session
+
+/**
+ * Compress uploaded image via Canvas to max 1920x1080 (JPEG ~250KB)
+ * to prevent exceeding localStorage quota limit
+ */
+async function compressWallpaper(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = (e) => {
+            const img = new Image();
+            img.src = e.target.result;
+            img.onload = () => {
+                const canvas = document.createElement("canvas");
+                const maxW = 1920;
+                const maxH = 1080;
+                let width = img.width;
+                let height = img.height;
+
+                // Scale down while maintaining aspect ratio
+                if (width > maxW || height > maxH) {
+                    const ratio = Math.min(maxW / width, maxH / height);
+                    width = Math.round(width * ratio);
+                    height = Math.round(height * ratio);
+                }
+
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext("2d");
+                ctx.drawImage(img, 0, 0, width, height);
+
+                // Export as compressed JPEG
+                resolve(canvas.toDataURL("image/jpeg", 0.8));
+            };
+            img.onerror = () => reject(new Error("Image decode failed"));
+        };
+        reader.onerror = () => reject(new Error("File read failed"));
+    });
+}
+
+/**
+ * Apply wallpaper image directly to DOM with clean zero-scrim
+ */
+function applyWallpaper(bgSource) {
+    if (!wallpaperContainer || !wallpaperImgEl) return;
+
+    if (!bgSource) {
+        document.body.classList.remove("has-wallpaper");
+        document.documentElement.classList.remove("has-wallpaper");
+        wallpaperContainer.classList.add("hidden");
+        wallpaperImgEl.style.backgroundImage = "";
+        return;
+    }
+
+    wallpaperImgEl.style.backgroundImage = `url("${bgSource}")`;
+    if (wallpaperOverlayEl) {
+        wallpaperOverlayEl.style.opacity = "0"; // Permanently lock overlay to zero dim
+    }
+    wallpaperContainer.classList.remove("hidden");
+
+    document.body.classList.add("has-wallpaper");
+    document.documentElement.classList.add("has-wallpaper");
+}
+
+/**
+ * Initialize wallpaper state and event listeners
+ */
+function initWallpaper() {
+    const savedWallpaper = localStorage.getItem("custom_wallpaper") || "";
+    applyWallpaper(savedWallpaper);
+
+    // Handle local image file selection
+    wallpaperInput?.addEventListener("change", async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        try {
+            tempWallpaperData = await compressWallpaper(file);
+            applyWallpaper(tempWallpaperData);
+        } catch (err) {
+            console.error("Failed to process wallpaper:", err);
+            alert("Failed to process wallpaper: " + err.message);
+        } finally {
+            wallpaperInput.value = "";
+        }
+    });
+
+    // Remove / clear wallpaper
+    clearWallpaperBtn?.addEventListener("click", () => {
+        tempWallpaperData = "";
+        applyWallpaper("");
+    });
+}
 
 // ================================= INDICATOR LIGHT ==========================================
 const statusDot = document.getElementById("status-dot");

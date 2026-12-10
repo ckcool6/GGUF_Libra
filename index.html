@@ -35,6 +35,14 @@
 
 
 <body class="font-sans">
+    <!-- ================= wallpaper ================= -->
+    <div id="wallpaper-container" class="fixed inset-0 pointer-events-none -z-10 overflow-hidden hidden">
+        <div id="wallpaper-img" class="absolute inset-0 bg-cover bg-center bg-no-repeat transition-all duration-300">
+        </div>
+        <div id="wallpaper-overlay" class="absolute inset-0 bg-black/80 transition-opacity duration-300"></div>
+
+    </div>
+
     <!-- Archive viewer modal -->
     <div id="archive-modal"
         class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm">
@@ -193,7 +201,27 @@
                             class="w-full px-3.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-transparent text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 text-gray-800 dark:text-gray-200 font-mono">
                     </div>
                 </div>
+                <!-- ================= Wallpaper Configuration Section ================= -->
+                <div class="col-span-full border-t border-gray-100 dark:border-gray-800 pt-3.5 mt-1">
+                    <label class="block text-xs font-semibold mb-2 text-gray-600 dark:text-gray-300">
+                        Wallpaper
+                    </label>
 
+                    <div class="flex items-center gap-4 text-xs">
+                        <!-- Local image file upload trigger -->
+                        <label for="upload-wallpaper-input"
+                            class="px-3.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-white/5 hover:bg-gray-100 dark:hover:bg-white/10 cursor-pointer font-medium text-gray-700 dark:text-gray-200 transition-colors shrink-0">
+                            <span>Select Local Image...</span>
+                            <input type="file" id="upload-wallpaper-input" accept="image/*" class="hidden">
+                        </label>
+
+                        <!-- Clear wallpaper button -->
+                        <button id="clear-wallpaper-btn" type="button"
+                            class="text-[11px] text-gray-400 hover:text-rose-500 dark:hover:text-[#D14D41] transition-colors px-1">
+                            Remove
+                        </button>
+                    </div>
+                </div>
             </div>
 
             <div class="flex justify-end gap-3 mt-6 pt-3 border-t border-gray-100 dark:border-gray-800">
@@ -210,8 +238,7 @@
     </div>
 
     <!-- Header -->
-    <header
-        class="p-3.5 px-6 flex items-center justify-between z-50 border-b border-gray-200/80 dark:border-transparent transition-colors">
+    <header class="p-3.5 px-6 flex items-center justify-between z-50 border-b border-transparent transition-colors">
         <div class="flex items-center gap-3">
             <div class="flex items-baseline gap-1.5 tracking-tight select-none">
                 <span class="font-bold text-lg text-gray-900 dark:text-gray-100">GGUF</span>
