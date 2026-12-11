@@ -2465,7 +2465,7 @@ pageSearchInput.addEventListener("input", function () {
 
             snippet.replace(regex, (match, offset) => {
                 highlighted += escapeHtml(snippet.slice(pos, offset));
-                highlighted += `<span class="text-blue-600 dark:text-blue-400 font-bold bg-blue-50 dark:bg-blue-900/30 px-0.5 rounded">${escapeHtml(match)}</span>`;
+                highlighted += `<span class="bg-[#FFF200] text-gray-900 dark:bg-[#FFE600]/25 dark:text-[#FFF200] font-bold px-0.5 rounded">${escapeHtml(match)}</span>`;
                 pos = offset + match.length;
             });
             highlighted += escapeHtml(snippet.slice(pos));
