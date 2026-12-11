@@ -2402,6 +2402,14 @@ const pageSearchInput = document.getElementById("page-search-input");
 const pageSearchList = document.getElementById("page-search-list");
 const closePageSearchBtn = document.getElementById("close-page-search");
 
+function escapeRegExp(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function escapeHtml(str) {
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 // Toggle search panel visibility
 searchToggleBtn.addEventListener("click", () => {
     pageSearchPanel.classList.toggle("hidden");
@@ -2450,11 +2458,18 @@ pageSearchInput.addEventListener("input", function () {
             if (start > 0) snippet = '...' + snippet;
             if (end < text.length) snippet = snippet + '...';
 
-            // Highlight matching keyword (case-insensitive)
-            const regex = new RegExp(`(${keyword})`, 'gi');
-            // Escape snippet before injecting into HTML to prevent XSS
-            snippet = snippet.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-            snippet = snippet.replace(regex, '<span class="text-blue-600 dark:text-blue-400 font-bold bg-blue-50 dark:bg-blue-900/30 px-0.5 rounded">$1</span>');
+            // Highlight matching keyword (case-insensitive) safely before HTML escaping
+            const regex = new RegExp(escapeRegExp(keyword), "gi");
+            let highlighted = "";
+            let pos = 0;
+
+            snippet.replace(regex, (match, offset) => {
+                highlighted += escapeHtml(snippet.slice(pos, offset));
+                highlighted += `<span class="text-blue-600 dark:text-blue-400 font-bold bg-blue-50 dark:bg-blue-900/30 px-0.5 rounded">${escapeHtml(match)}</span>`;
+                pos = offset + match.length;
+            });
+            highlighted += escapeHtml(snippet.slice(pos));
+            snippet = highlighted;
 
             // Create list item
             const li = document.createElement("li");
@@ -2482,6 +2497,11 @@ pageSearchInput.addEventListener("input", function () {
                 bubble.classList.remove("target-flash");
                 void bubble.offsetWidth; // Trigger reflow
                 bubble.classList.add("target-flash");
+                bubble.addEventListener(
+                    "animationend",
+                    () => bubble.classList.remove("target-flash"),
+                    { once: true }
+                );
 
                 // Auto-collapse panel on mobile after selection
                 if (window.innerWidth < 768) {

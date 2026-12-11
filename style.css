@@ -411,15 +411,15 @@ img.emoji {
 
 @keyframes flash-bubble {
     0% {
-        background-color: rgba(59, 130, 246, 0.18);
-
+        outline: 3px solid rgba(32, 94, 166, 0.85);
+        outline-offset: 0px;
     }
 
     100% {
-        background-color: transparent;
+        outline: 3px solid rgba(32, 94, 166, 0);
+        outline-offset: 6px;
     }
 }
-
 
 .dark-mode-active .target-flash {
     animation: flash-bubble-dark 1.2s ease-out;
@@ -427,25 +427,14 @@ img.emoji {
 
 @keyframes flash-bubble-dark {
     0% {
-        background-color: rgba(208, 162, 21, 0.18);
+        outline: 3px solid rgba(208, 162, 21, 0.85);
+        outline-offset: 0px;
     }
 
     100% {
-        background-color: transparent;
+        outline: 3px solid rgba(208, 162, 21, 0);
+        outline-offset: 6px;
     }
-}
-
-#page-search-list::-webkit-scrollbar {
-    width: 4px;
-}
-
-#page-search-list::-webkit-scrollbar-thumb {
-    background-color: rgba(0, 0, 0, 0.1);
-    border-radius: 4px;
-}
-
-.dark-mode-active #page-search-list::-webkit-scrollbar-thumb {
-    background-color: rgba(255, 255, 255, 0.1);
 }
 
 /* ========================================================================== */
