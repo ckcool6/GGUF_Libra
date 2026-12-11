@@ -320,10 +320,26 @@ func openBrowser(url string) {
 		cmd = exec.Command("cmd", "/c", "start", "", url)
 	case "darwin":
 		cmd = exec.Command("open", url)
-	default: // linux 等
+	default: // linux, etc.
 		cmd = exec.Command("xdg-open", url)
 	}
 	_ = cmd.Start()
+}
+
+func getLocalIPs() []string {
+	var ips []string
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ips
+	}
+	for _, addr := range addrs {
+		if ipNet, ok := addr.(*net.IPNet); ok && !ipNet.IP.IsLoopback() {
+			if ip4 := ipNet.IP.To4(); ip4 != nil && !ip4.IsLinkLocalUnicast() {
+				ips = append(ips, ip4.String())
+			}
+		}
+	}
+	return ips
 }
 
 // ==================== APP LIFELINE (AUTO-EXIT) ====================
@@ -373,43 +389,101 @@ func startExitCountdown() {
 	}
 }
 
+// main console program
 var (
 	Version   = "dev"
 	GitCommit = "none"
 	BuildTime = "unknown"
 )
 
-func main() {
+type cliConfig struct {
+	Host        string
+	Port        string
+	Headless    bool
+	ShowVersion bool
+}
 
-	// port configs
-	defaultPort := os.Getenv("PORT")
-	if defaultPort == "" {
-		defaultPort = "8099"
+type cliOption struct {
+	register func(cfg *cliConfig)
+	handle   func(cfg *cliConfig) (shouldExit bool)
+}
+
+func envOrDefault(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
 	}
+	return fallback
+}
 
-	portStr := flag.String("port", defaultPort, "Server listen port (set to 0 for random port)")
-	headless := flag.Bool("headless", false, "Keep console visible and disable browser launch & auto-exit")
-	showVersion := flag.Bool("version", false, "Print version information and exit")
+// Fixed execution order: version exits early, headless decides console visibility before startup
+var cliOptionOrder = []string{"version", "headless", "host", "port"}
+
+var cliOptions = map[string]cliOption{
+	"version": {
+		register: func(cfg *cliConfig) {
+			flag.BoolVar(&cfg.ShowVersion, "version", false, "Print version information and exit")
+		},
+		handle: func(cfg *cliConfig) bool {
+			if cfg.ShowVersion {
+				fmt.Printf("gguf-libra %s (commit: %s, built: %s, %s/%s)\n",
+					Version, GitCommit, BuildTime, runtime.GOOS, runtime.GOARCH)
+				return true
+			}
+			return false
+		},
+	},
+	"headless": {
+		register: func(cfg *cliConfig) {
+			flag.BoolVar(&cfg.Headless, "headless", false, "Keep console visible and disable browser launch & auto-exit")
+		},
+		handle: func(cfg *cliConfig) bool {
+			isHeadless = cfg.Headless
+			if !cfg.Headless {
+				platform.HideConsoleWindow()
+			}
+			return false
+		},
+	},
+	"host": {
+		register: func(cfg *cliConfig) {
+			flag.StringVar(&cfg.Host, "host", envOrDefault("HOST", "127.0.0.1"), "Server listen host (e.g., 127.0.0.1 or 0.0.0.0)")
+		},
+		handle: func(cfg *cliConfig) bool {
+			cfg.Host = strings.TrimSpace(cfg.Host)
+			return false
+		},
+	},
+	"port": {
+		register: func(cfg *cliConfig) {
+			flag.StringVar(&cfg.Port, "port", envOrDefault("PORT", "8099"), "Server listen port (set to 0 for random port)")
+		},
+		handle: func(cfg *cliConfig) bool {
+			cfg.Port = strings.TrimSpace(cfg.Port)
+			return false
+		},
+	},
+}
+
+func parseCLI() (*cliConfig, bool) {
+	cfg := &cliConfig{}
+	for _, name := range cliOptionOrder {
+		cliOptions[name].register(cfg)
+	}
 	flag.Parse()
 
-	if *showVersion {
-		fmt.Printf("gguf-libra %s (commit: %s, built: %s, %s/%s)\n",
-			Version, GitCommit, BuildTime, runtime.GOOS, runtime.GOARCH)
-		return
+	for _, name := range cliOptionOrder {
+		if opt := cliOptions[name]; opt.handle != nil && opt.handle(cfg) {
+			return cfg, true
+		}
 	}
+	return cfg, false
+}
 
-	isHeadless = *headless
-
-	if !*headless {
-		platform.HideConsoleWindow()
-	}
-
-	initGlobalLogCapture()
-
-	var err error
+func initApp() {
 	query.LogFunc = logPrintf
 
 	// Initialize and load data.bin (assign to global queryEngine)
+	var err error
 	queryEngine, err = query.NewEngine("data.bin")
 	if err != nil {
 		logPrintf("%s Failed to load data.bin: %v\n", tagError, err)
@@ -419,24 +493,42 @@ func main() {
 
 	config_init()
 	initRAG()
-
-	// ========================  routers  ===============================================
 	registerRoutes()
-	// ==================================================================================
+}
 
-	listener, err := net.Listen("tcp", "127.0.0.1:"+*portStr)
+func startServer(cfg *cliConfig) {
+	listenAddr := net.JoinHostPort(cfg.Host, cfg.Port)
+	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
-		logPrintf("%s Failed to bind port %s: %v\n", tagError, *portStr, err)
+		logPrintf("%s Failed to bind %s: %v\n", tagError, listenAddr, err)
 		return
 	}
 	defer listener.Close()
 
 	actualPort := listener.Addr().(*net.TCPAddr).Port
-	serverURL := fmt.Sprintf("http://127.0.0.1:%d", actualPort)
+	portText := fmt.Sprintf("%d", actualPort)
 
-	logPrintf("%s Server started, please open in browser: \033[1;34m%s\033[0m\n", tagInfo, serverURL)
+	logPrintf("%s Listening on: \033[1;32m%s\033[0m\n", tagOK, listener.Addr().String())
 
-	if !*headless {
+	// If listening on 0.0.0.0, ::, or an empty string, use 127.0.0.1 for local browser launch (Windows browsers cannot connect to 0.0.0.0)
+	browserHost := cfg.Host
+	isWildcard := browserHost == "" || browserHost == "0.0.0.0" || browserHost == "::"
+	if isWildcard {
+		browserHost = "127.0.0.1"
+	}
+
+	serverURL := fmt.Sprintf("http://%s", net.JoinHostPort(browserHost, portText))
+	logPrintf("%s Server started, local URL: \033[1;34m%s\033[0m\n", tagInfo, serverURL)
+
+	// When listening on all interfaces, also print LAN IPs for easy access from phones or other devices
+	if isWildcard {
+		for _, ip := range getLocalIPs() {
+			lanURL := fmt.Sprintf("http://%s", net.JoinHostPort(ip, portText))
+			logPrintf("%s LAN URL: \033[1;34m%s\033[0m\n", tagInfo, lanURL)
+		}
+	}
+
+	if !cfg.Headless {
 		// default mode
 		exitTimer = time.AfterFunc(15*time.Second, func() {
 			liveMu.Lock()
@@ -458,4 +550,15 @@ func main() {
 	if err := http.Serve(listener, nil); err != nil {
 		logPrintf("%s Server error: %v\n", tagError, err)
 	}
+}
+
+func main() {
+	cfg, shouldExit := parseCLI()
+	if shouldExit {
+		return
+	}
+
+	initGlobalLogCapture()
+	initApp()
+	startServer(cfg)
 }
