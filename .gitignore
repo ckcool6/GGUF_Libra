@@ -15,3 +15,5 @@ release
 data.bin
 chromem_db
 *.syso
+
+.vscode/
