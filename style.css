@@ -325,43 +325,80 @@ img.emoji {
 /* MARKDOWN TABLES                                                            */
 /* ========================================================================== */
 
-.markdown-body table {
+.markdown-body .table-wrapper {
     width: 100%;
     margin: 1rem 0;
+    overflow-x: auto;
+    border: 1.5px solid rgba(0, 0, 0, 0.14);
+    border-radius: 0.75rem;
+    background-color: rgba(255, 255, 255, 0.6);
+}
+
+.dark-mode-active .markdown-body .table-wrapper {
+    border-color: rgba(255, 255, 255, 0.14);
+    background-color: rgba(255, 255, 255, 0.02);
+}
+
+.markdown-body table {
+    width: 100%;
+    margin: 0;
     border-collapse: collapse;
     border-spacing: 0;
-    display: block;
-    overflow-x: auto;
-    border: 1.5px solid var(--border-color);
-    border-radius: 0.75rem;
+    display: table;
 }
 
 .markdown-body th,
 .markdown-body td {
-    padding: 10px 16px;
-    border: 1px solid var(--border-color);
+    padding: 10px 14px;
+    border: 1px solid rgba(0, 0, 0, 0.1);
     text-align: left;
+    vertical-align: top;
+}
+
+.dark-mode-active .markdown-body th,
+.dark-mode-active .markdown-body td {
+    border-color: rgba(255, 255, 255, 0.1);
+}
+
+.markdown-body .table-wrapper thead tr:first-child th {
+    border-top: none;
+}
+
+.markdown-body .table-wrapper tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.markdown-body .table-wrapper th:first-child,
+.markdown-body .table-wrapper td:first-child {
+    border-left: none;
+}
+
+.markdown-body .table-wrapper th:last-child,
+.markdown-body .table-wrapper td:last-child {
+    border-right: none;
 }
 
 .markdown-body th {
-    background-color: rgba(0, 0, 0, 0.03);
+    background-color: rgba(0, 0, 0, 0.05);
+    border-bottom: 1.5px solid rgba(0, 0, 0, 0.14);
     font-weight: 600;
 }
 
 .dark-mode-active .markdown-body th {
-    background-color: rgba(255, 255, 255, 0.05);
+    background-color: rgba(255, 255, 255, 0.08);
+    border-bottom: 1.5px solid rgba(255, 255, 255, 0.16);
 }
 
 .markdown-body td p {
     margin: 0 !important;
 }
 
-.markdown-body tr:nth-child(even) {
-    background-color: rgba(0, 0, 0, 0.01);
+.markdown-body tbody tr:nth-child(even) {
+    background-color: rgba(0, 0, 0, 0.025);
 }
 
-.dark-mode-active .markdown-body tr:nth-child(even) {
-    background-color: rgba(255, 255, 255, 0.02);
+.dark-mode-active .markdown-body tbody tr:nth-child(even) {
+    background-color: rgba(255, 255, 255, 0.03);
 }
 
 /* ========================================================================== */
@@ -979,4 +1016,45 @@ body.has-wallpaper .archive-entry-btn:hover {
 
 .dark-mode-active.has-wallpaper .archive-entry-btn:hover {
     background-color: rgba(6, 78, 59, 0.55);
+}
+
+/* 12. Markdown Tables under Wallpaper */
+body.has-wallpaper .markdown-body .table-wrapper {
+    background-color: rgba(255, 255, 255, 0.85);
+    border-color: rgba(0, 0, 0, 0.16);
+}
+
+body.has-wallpaper .markdown-body th,
+body.has-wallpaper .markdown-body td {
+    border-color: rgba(0, 0, 0, 0.11);
+    color: #111827;
+}
+
+body.has-wallpaper .markdown-body th {
+    background-color: rgba(0, 0, 0, 0.065);
+    border-bottom-color: rgba(0, 0, 0, 0.16);
+}
+
+body.has-wallpaper .markdown-body tbody tr:nth-child(even) {
+    background-color: rgba(0, 0, 0, 0.035);
+}
+
+.dark-mode-active.has-wallpaper .markdown-body .table-wrapper {
+    background-color: rgba(16, 15, 15, 0.82);
+    border-color: rgba(255, 255, 255, 0.18);
+}
+
+.dark-mode-active.has-wallpaper .markdown-body th,
+.dark-mode-active.has-wallpaper .markdown-body td {
+    border-color: rgba(255, 255, 255, 0.13);
+    color: #f4f4f5;
+}
+
+.dark-mode-active.has-wallpaper .markdown-body th {
+    background-color: rgba(255, 255, 255, 0.09);
+    border-bottom-color: rgba(255, 255, 255, 0.2);
+}
+
+.dark-mode-active.has-wallpaper .markdown-body tbody tr:nth-child(even) {
+    background-color: rgba(255, 255, 255, 0.045);
 }

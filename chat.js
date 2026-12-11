@@ -98,10 +98,25 @@ function formatUserText(str) {
 // AI Markdown rendering with XSS sanitization
 function safeMarkdownParse(content) {
     const rawHtml = marked.parse(content);
-    return DOMPurify.sanitize(rawHtml, {
+    let cleanHtml = DOMPurify.sanitize(rawHtml, {
         ADD_TAGS: ["use", "path", "svg"], // Allow KaTeX / Math SVG tags
         ADD_ATTR: ["target", "allow"],
     });
+
+    if (cleanHtml.includes("<table")) {
+        const temp = document.createElement("div");
+        temp.innerHTML = cleanHtml;
+        temp.querySelectorAll("table").forEach((table) => {
+            if (table.parentElement?.classList.contains("table-wrapper")) return;
+            const wrapper = document.createElement("div");
+            wrapper.className = "table-wrapper";
+            table.parentNode.insertBefore(wrapper, table);
+            wrapper.appendChild(table);
+        });
+        cleanHtml = temp.innerHTML;
+    }
+
+    return cleanHtml;
 }
 
 // Smart scroll: Auto-scroll only when user is near the bottom
