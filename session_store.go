@@ -389,6 +389,11 @@ func (s *SessionStore) DeleteSession(filename string) error {
 			}
 			s.indexData.Sessions = []SessionMeta{initial}
 			s.indexData.Active = defaultSession
+
+			defFilePath := filepath.Join(historyDir, defaultSession)
+			if err := NewChatChain().SaveChainToFile(defFilePath); err != nil {
+				logPrintf("%s Warning: failed to initialize empty default session %s: %v\n", tagWarn, defFilePath, err)
+			}
 		}
 	}
 

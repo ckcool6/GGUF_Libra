@@ -704,6 +704,14 @@ async function loadHistory() {
             chatBox.querySelectorAll(".ai-bubble, .user-bubble").forEach((el) => {
                 twemoji.parse(el, { folder: "svg", ext: ".svg" });
             });
+        } else {
+            chatBox.innerHTML = `
+                <div class="message-row flex justify-start items-start gap-3 mb-8">
+                    ${getAiAvatarHtml(currentPrompt)}
+                    <div class="ai-bubble p-4 rounded-2xl max-w-[85%] markdown-body">
+                        Hello!
+                    </div>
+                </div>`;
         }
     } catch (e) {
         console.error("Failed to load chat history:", e);
