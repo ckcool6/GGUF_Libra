@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import datetime
+import json
 from pathlib import Path
 import time
 from typing import List, Optional, Tuple
@@ -20,8 +21,35 @@ if getattr(sys, 'frozen', False):
 else:
     CURRENT_DIR = Path(__file__).resolve().parent
 
-# Get parent directory
+# Get parent directory and history directory
 PARENT_DIR = CURRENT_DIR.parent
+HISTORY_DIR = PARENT_DIR / "history"
+
+def get_active_history_file() -> Path:
+    """Retrieve the currently active session JSON path from history/index.json with fallbacks."""
+    index_file = HISTORY_DIR / "index.json"
+    if index_file.exists():
+        try:
+            with open(index_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                active_name = data.get("active", "default.json")
+                active_path = HISTORY_DIR / active_name
+                if active_path.exists():
+                    return active_path
+        except Exception:
+            pass
+
+    # Fallback 1: check history/default.json
+    default_path = HISTORY_DIR / "default.json"
+    if default_path.exists():
+        return default_path
+
+    # Fallback 2: backwards compatibility for root-level chain_history.json
+    legacy_path = PARENT_DIR / "chain_history.json"
+    if legacy_path.exists():
+        return legacy_path
+
+    return default_path
 
 # Ignore extra fields in JSON
 class ChatChain(msgspec.Struct, omit_defaults=True, kw_only=True):
@@ -49,9 +77,9 @@ class Record(msgspec.Struct):
     
 import msgpack
 
-def parse_json():
+def parse_json(source_file: Optional[Path] = None):
     """Parse JSON file from parent directory and save to data.bin sorted by logic_t descending."""
-    source_json = PARENT_DIR / "chain_history.json"
+    source_json = source_file if source_file else get_active_history_file()
     target_msgpack = PARENT_DIR / "data.bin"
 
     if not source_json.exists():
@@ -78,6 +106,7 @@ def parse_json():
         return {
             "status": "skipped",
             "reason": "empty_conversation",
+            "source_file": source_json.name,
             "tree_count": len(rawdata),
             "entry_count": 0,
             "logic_t": 0.0,
@@ -140,6 +169,7 @@ def parse_json():
     elapsed = time.time() - start_time
     
     return {
+        "source_file": source_json.name,
         "tree_count": len(rawdata), 
         "logic_t": logic_t,
         "entry_count": len(entries), 

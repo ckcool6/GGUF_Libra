@@ -44,34 +44,64 @@ class AppTUI(cmd.Cmd):
     )
 
     def do_status(self, arg):
-            """Check running status and inspect chain_history.json file size: status"""
-            print(f"{self.TAG_OK} Console application is running normally.")
-            
-            json_path = parser.PARENT_DIR / "chain_history.json"
-            print(f"  {self.GRAY}Target File   :{self.RESET} {self.CYAN}{json_path.resolve()}{self.RESET}")
+        """Check running status and inspect active session file size: status [filename]"""
+        print(f"{self.TAG_OK} Console application is running normally.")
 
-            if not json_path.exists():
-                print(f"  {self.GRAY}Disk Status   :{self.RESET} {self.YELLOW}Not created on disk yet{self.RESET} (in-memory / pending flush)")
-                return
+        target_name = arg.strip()
+        json_path = (parser.HISTORY_DIR / target_name) if target_name else parser.get_active_history_file()
+        print(f"  {self.GRAY}Target File   :{self.RESET} {self.CYAN}{json_path.resolve()}{self.RESET}")
 
-            file_size = json_path.stat().st_size
-            size_kb = round(file_size / 1024, 2)
-            size_mb = round(file_size / (1024 * 1024), 2)
+        # Display total session files count in history directory
+        if parser.HISTORY_DIR.exists():
+            all_sessions = [f.name for f in parser.HISTORY_DIR.glob("*.json") if f.name != "index.json"]
+            print(f"  {self.GRAY}Total Sessions:{self.RESET} {self.YELLOW}{len(all_sessions)}{self.RESET} saved session(s)")
 
-            if file_size >= 1024 * 1024:
-                size_str = f"{self.YELLOW}{size_mb} MB{self.RESET} ({self.YELLOW}{file_size:,}{self.RESET} bytes)"
-            else:
-                size_str = f"{self.YELLOW}{size_kb} KB{self.RESET} ({self.YELLOW}{file_size:,}{self.RESET} bytes)"
+        if not json_path.exists():
+            print(f"  {self.GRAY}Disk Status   :{self.RESET} {self.YELLOW}Not created on disk yet{self.RESET} (in-memory / pending flush)")
+            return
 
-            print(f"  {self.GRAY}File Size     :{self.RESET} {size_str}")
+        file_size = json_path.stat().st_size
+        size_kb = round(file_size / 1024, 2)
+        size_mb = round(file_size / (1024 * 1024), 2)
+
+        if file_size >= 1024 * 1024:
+            size_str = f"{self.YELLOW}{size_mb} MB{self.RESET} ({self.YELLOW}{file_size:,}{self.RESET} bytes)"
+        else:
+            size_str = f"{self.YELLOW}{size_kb} KB{self.RESET} ({self.YELLOW}{file_size:,}{self.RESET} bytes)"
+
+        print(f"  {self.GRAY}File Size     :{self.RESET} {size_str}")
 
     def do_save(self, arg):
-        """Execute the save logic directly: save"""
+        """Execute the save logic directly: save [filename|all]"""
+        cmd_arg = arg.strip()
+
+        # Batch mode: process all session files within history/ directory
+        if cmd_arg.lower() == "all":
+            if not parser.HISTORY_DIR.exists():
+                print(f"{self.TAG_ERR} History directory not found.")
+                return
+
+            all_files = [f for f in parser.HISTORY_DIR.glob("*.json") if f.name != "index.json"]
+            print(f"{self.TAG_INFO} Batch processing {len(all_files)} session file(s)...")
+            success_count = 0
+            for f in all_files:
+                try:
+                    res = parser.parse_json(f)
+                    if res.get("status") != "skipped":
+                        success_count += 1
+                        print(f"  {self.TAG_OK} Parsed: {f.name} (LogicT: {res['logic_t']})")
+                except Exception as e:
+                    print(f"  {self.TAG_ERR} Failed {f.name}: {e}")
+            print(f"{self.TAG_OK} All sessions processed! Added {success_count} tree(s) to data.bin.")
+            return
+
+        # Single file mode: specified file or currently active session
+        target_path = (parser.HISTORY_DIR / cmd_arg) if cmd_arg else None
         print(f"{self.TAG_INFO} Executing save logic...")
         try:
-            result = parser.parse_json()
+            result = parser.parse_json(target_path)
             if result.get("status") == "skipped":
-                print(f"{self.TAG_WARN} Conversation is empty, save skipped.")
+                print(f"{self.TAG_WARN} Conversation is empty ({result.get('source_file')}), save skipped.")
             else:
                 print(f"{self.TAG_OK} Parsed and saved successfully:\n{json.dumps(result, indent=2, ensure_ascii=False)}")
         except Exception as e:
