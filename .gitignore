@@ -15,5 +15,7 @@ release
 data.bin
 chromem_db
 *.syso
+chain_history.json
+
 
 .vscode/
