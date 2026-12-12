@@ -1071,3 +1071,42 @@ body.has-wallpaper .markdown-body tbody tr:nth-child(even) {
 .dark-mode-active #sessions-list::-webkit-scrollbar-thumb {
     background-color: rgba(255, 255, 255, 0.15);
 }
+
+/* ========================================================================== */
+/* Discard bubble */
+/* ========================================================================== */
+body.has-wallpaper #chat-box .message-row.is-discarded {
+    opacity: 0.75;
+}
+
+body.has-wallpaper #chat-box .message-row.is-discarded .user-bubble,
+body.has-wallpaper #chat-box .message-row.is-discarded .ai-bubble {
+    background-color: rgba(255, 255, 255, 0.58) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    border-color: rgba(0, 0, 0, 0.18) !important;
+}
+
+body.has-wallpaper #chat-box .message-row.is-discarded .user-bubble,
+body.has-wallpaper #chat-box .message-row.is-discarded .ai-bubble,
+body.has-wallpaper #chat-box .message-row.is-discarded .ai-bubble * {
+    color: #4b5563 !important;
+    text-decoration-color: #4b5563 !important;
+    text-decoration-thickness: 2px !important;
+}
+
+.dark-mode-active.has-wallpaper #chat-box .message-row.is-discarded .user-bubble,
+.dark-mode-active.has-wallpaper #chat-box .message-row.is-discarded .ai-bubble {
+    background-color: rgba(22, 21, 20, 0.60) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+.dark-mode-active.has-wallpaper #chat-box .message-row.is-discarded .user-bubble,
+.dark-mode-active.has-wallpaper #chat-box .message-row.is-discarded .ai-bubble,
+.dark-mode-active.has-wallpaper #chat-box .message-row.is-discarded .ai-bubble * {
+    color: #a8a29e !important;
+    text-decoration-color: #a8a29e !important;
+    text-decoration-thickness: 2px !important;
+}
