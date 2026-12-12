@@ -224,9 +224,10 @@ func registerRoutes() {
 	// Fork a side branch handler
 	http.HandleFunc("/api/fork-side", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		defer mu.Unlock()
+
 		// Validation: A summary must exist prior to forking, otherwise reject
 		if currentChain == nil || currentChain.DialogAbstract == "" {
+			mu.Unlock()
 			logPrintf("%s [Fork] Action rejected (412): a summary is required on current node prior to forking\n", tagWarn)
 			w.WriteHeader(http.StatusPreconditionFailed) // 412
 			json.NewEncoder(w).Encode(map[string]string{
@@ -250,13 +251,17 @@ func registerRoutes() {
 			withSummary = true
 		}
 
+		var parentAbstract string
 		if currentChain != nil {
-			parentAbstract := currentChain.DialogAbstract
+			parentAbstract = currentChain.DialogAbstract
 			parentPrompt := currentChain.PromptID
 			// Create side branch child node and point currentChain to the new branch
 			currentChain = currentChain.AppendSideBranchNode(withSummary)
 			currentChain.PromptID = parentPrompt
+		}
+		mu.Unlock()
 
+		if currentChain != nil {
 			if err := saveCurrentChain(); err != nil {
 				logPrintf("%s Failed to persist side branch fork: %v\n", tagError, err)
 				http.Error(w, "Failed to persist branch: "+err.Error(), http.StatusInternalServerError)
@@ -276,9 +281,9 @@ func registerRoutes() {
 	// Merge side branch back to main branch: insert side branch summary as a new node at the end of the main branch
 	http.HandleFunc("/api/merge", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		defer mu.Unlock()
 
 		if rootChain == nil || currentChain == nil {
+			mu.Unlock()
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(map[string]string{"error": "Dialogue session not initialized"})
 			return
@@ -290,6 +295,7 @@ func registerRoutes() {
 		newNode, err := rootChain.Merge(currentChain)
 
 		if err != nil {
+			mu.Unlock()
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 			return
@@ -301,6 +307,8 @@ func registerRoutes() {
 		if currentChain != nil && currentChain.PromptID != "" {
 			setActivePrompt(currentChain.PromptID)
 		}
+		mu.Unlock()
+
 		// Persist state to file
 		if err := saveCurrentChain(); err != nil {
 			logPrintf("%s Failed to persist merged chain: %v\n", tagError, err)
@@ -391,9 +399,9 @@ func registerRoutes() {
 
 	http.HandleFunc("/api/switch-side-to-main", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		defer mu.Unlock()
 
 		if rootChain == nil || currentChain == nil {
+			mu.Unlock()
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -425,6 +433,7 @@ func registerRoutes() {
 		if currentChain != nil && currentChain.PromptID != "" {
 			setActivePrompt(currentChain.PromptID)
 		}
+		mu.Unlock()
 
 		if err := saveCurrentChain(); err != nil {
 			logPrintf("%s Failed to persist switch to main branch: %v\n", tagError, err)
@@ -458,10 +467,11 @@ func registerRoutes() {
 		}
 
 		mu.Lock()
-		defer mu.Unlock()
 
 		if currentChain != nil {
 			currentChain.EditAbstract(body.Abstract)
+			mu.Unlock()
+
 			if err := saveCurrentChain(); err != nil {
 				logPrintf("%s Failed to persist edited abstract: %v\n", tagError, err)
 				http.Error(w, "Failed to persist abstract", http.StatusInternalServerError)
@@ -473,20 +483,22 @@ func registerRoutes() {
 			return
 		}
 
+		mu.Unlock()
 		http.Error(w, "Node not found", http.StatusNotFound)
 	})
 
 	http.HandleFunc("/api/archive-main", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		defer mu.Unlock()
 
 		if currentChain == nil {
+			mu.Unlock()
 			http.Error(w, "Not initialized", http.StatusBadRequest)
 			return
 		}
 
 		// Validation: archive action is strictly limited to the main branch
 		if currentChain.BranchColor != YellowNode {
+			mu.Unlock()
 			w.WriteHeader(http.StatusForbidden)
 			json.NewEncoder(w).Encode(map[string]string{"error": "Archiving is only permitted on the main branch"})
 			return
@@ -494,6 +506,7 @@ func registerRoutes() {
 
 		// Validation: a summary must exist prior to archiving
 		if currentChain.DialogAbstract == "" {
+			mu.Unlock()
 			w.WriteHeader(http.StatusPreconditionFailed) // 412
 			return
 		}
@@ -505,6 +518,8 @@ func registerRoutes() {
 
 		// Update pointer and persist state
 		currentChain = newNode
+		mu.Unlock()
+
 		if err := saveCurrentChain(); err != nil {
 			logPrintf("%s Failed to persist main branch archive: %v\n", tagError, err)
 			w.WriteHeader(http.StatusInternalServerError)
