@@ -891,9 +891,9 @@ func editLatestAiHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mu.Lock()
-	defer mu.Unlock()
 
 	if currentChain == nil || currentChain.DialogContent == nil {
+		mu.Unlock()
 		http.Error(w, "No active chain found", http.StatusBadRequest)
 		return
 	}
@@ -910,6 +910,7 @@ func editLatestAiHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !found {
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		json.NewEncoder(w).Encode(map[string]string{
@@ -925,6 +926,8 @@ func editLatestAiHandler(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+
+	mu.Unlock()
 
 	if err := saveCurrentChain(); err != nil {
 		logPrintf("%s Failed to save chat tree after editing AI message: %v\n", tagError, err)
