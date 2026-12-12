@@ -130,7 +130,6 @@ fs.cpSync(path.join(__dirname, 'dist'), path.join(RELEASE_DIR, 'dist'), { recurs
 console.log(`${TAG.info} Copied directory: dist/`);
 
 copyIfExists('system_prompt.yaml', RELEASE_DIR);
-copyIfExists('chain_history.json', RELEASE_DIR);
 
 // Create empty data.bin 
 const dataBinPath = path.join(RELEASE_DIR, 'data.bin');
@@ -162,7 +161,6 @@ release/
 ├── ${EXE_NAME}
 ├── data.bin               (empty placeholder)
 ├── system_prompt.yaml
-├── chain_history.json
 ├── dist/                  (bundled frontend assets)
 └── parser_py/             (Python parser standalone runtime)
 `);

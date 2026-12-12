@@ -37,7 +37,6 @@ all: init frontend backend assets parser
 	@printf "├── $(EXE_NAME)\n"
 	@printf "├── data.bin               (empty placeholder)\n"
 	@printf "├── system_prompt.yaml\n"
-	@printf "├── chain_history.json\n"
 	@printf "├── dist/                  (bundled frontend assets)\n"
 	@printf "└── parser_py/             (Python parser standalone runtime)\n\n"
 
@@ -70,10 +69,6 @@ assets:
 	@if [ -f "system_prompt.yaml" ]; then \
 		cp system_prompt.yaml $(RELEASE_DIR)/; \
 		printf "$(TAG_INFO) Copied file: system_prompt.yaml\n"; \
-	fi
-	@if [ -f "chain_history.json" ]; then \
-		cp chain_history.json $(RELEASE_DIR)/; \
-		printf "$(TAG_INFO) Copied file: chain_history.json\n"; \
 	fi
 	@touch $(RELEASE_DIR)/data.bin
 	@printf "$(TAG_OK) Created empty data.bin placeholder in release directory\n"
