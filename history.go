@@ -20,31 +20,44 @@ var (
 
 func config_init() {
 	var err error
-	// 1. load prompts config
+
+	// 1. Load prompts config
 	err = loadSystemPrompt("system_prompt.yaml")
 	if err != nil {
 		panic(fmt.Sprintf("%s Failed to load system prompt: %v", tagError, err))
 	}
 	logPrintf("%s Prompt configuration file loaded successfully\n", tagOK)
 
-	// 2. Attempt to load saved tree-structured dialogue history from local file
-	rootChain, err = LoadChainFromFile("chain_history.json")
+	// 2. Initialize SessionStore (manages history directory, index.json, and legacy file migration)
+	_, err = InitSessionStore()
+	if err != nil {
+		panic(fmt.Sprintf("%s Failed to initialize session store: %v", tagError, err))
+	}
+	logPrintf("%s Session store initialized successfully\n", tagOK)
+
+	// 3. Load the active session file specified by sessionStore (e.g., history/default.json)
+	activeFilePath := sessionStore.GetActiveFilePath()
+	rootChain, err = LoadChainFromFile(activeFilePath)
 	if err != nil || rootChain == nil {
-		logPrintf("%s No history chain file found, initializing a new chain...\n", tagInfo)
+		logPrintf("%s No valid chain file found at '%s', initializing a fresh session tree...\n", tagInfo, activeFilePath)
 		rootChain = NewChatChain()
 		rootChain.PromptID = config.Active
 
+		// Persist the initial empty tree to disk immediately
+		if saveErr := saveCurrentChain(); saveErr != nil {
+			logPrintf("%s Failed to save initial chat session to '%s': %v\n", tagError, activeFilePath, saveErr)
+		}
 	} else {
-		logPrintf("%s Successfully loaded history chain structure\n", tagOK)
+		logPrintf("%s Successfully loaded session: %s\n", tagOK, activeFilePath)
 	}
 
-	// 3.Default currentChain to the deepest leaf node of the main branch
+	// 4. Default currentChain to the deepest leaf node of the main branch
 	currentChain = rootChain
 	for currentChain.DialogMain != nil {
 		currentChain = currentChain.DialogMain
 	}
 
-	// 4. Restore the active system prompt for the current leaf node (fallback to default if unset)
+	// 5. Restore the active system prompt for the current leaf node (fallback to default if unset)
 	if currentChain.PromptID != "" {
 		setActivePrompt(currentChain.PromptID)
 	} else {
@@ -52,7 +65,7 @@ func config_init() {
 		setActivePrompt(config.Active)
 	}
 
-	// 5. Initialize Tiktoken BPE encoder for token usage calculation and context management
+	// 6. Initialize Tiktoken BPE encoder for token usage calculation and context management
 	stopLoading := StartLoading("Initializing token encoder (may download vocab)...")
 	tkm, err = tiktoken.GetEncoding("cl100k_base")
 	stopLoading()

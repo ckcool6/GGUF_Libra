@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"gguf-libra/platform"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -209,10 +210,14 @@ func registerRoutes() {
 			history := currentChain.DialogContent.ChatHistory
 			if len(history) >= 2 {
 				currentChain.DialogContent.ChatHistory = history[:len(history)-2]
-				rootChain.SaveChainToFile("chain_history.json")
 			}
 		}
 		mu.Unlock()
+
+		if err := saveCurrentChain(); err != nil {
+			http.Error(w, "Failed to persist deletion: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -252,7 +257,11 @@ func registerRoutes() {
 			currentChain = currentChain.AppendSideBranchNode(withSummary)
 			currentChain.PromptID = parentPrompt
 
-			rootChain.SaveChainToFile("chain_history.json")
+			if err := saveCurrentChain(); err != nil {
+				logPrintf("%s Failed to persist side branch fork: %v\n", tagError, err)
+				http.Error(w, "Failed to persist branch: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
 
 			preview := strings.ReplaceAll(safeTruncate(parentAbstract, 60), "\n", " ")
 			logPrintf("%s [Fork] Side branch successfully created & activated (Green Node)!\n", tagOK)
@@ -293,7 +302,12 @@ func registerRoutes() {
 			setActivePrompt(currentChain.PromptID)
 		}
 		// Persist state to file
-		rootChain.SaveChainToFile("chain_history.json")
+		if err := saveCurrentChain(); err != nil {
+			logPrintf("%s Failed to persist merged chain: %v\n", tagError, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "Failed to persist merge"})
+			return
+		}
 		// log
 		preview := strings.ReplaceAll(safeTruncate(newNode.DialogAbstract, 60), "\n", " ")
 		logPrintf("%s [Merge] Side branch successfully merged & grafted into main branch tail!\n", tagOK)
@@ -362,9 +376,12 @@ func registerRoutes() {
 		}
 
 		// Persist state to file and respond with success only when content is not empty
-		mu.Lock()
-		rootChain.SaveChainToFile("chain_history.json")
-		mu.Unlock()
+		if err := saveCurrentChain(); err != nil {
+			logPrintf("%s Failed to persist generated abstract: %v\n", tagError, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "Failed to persist abstract"})
+			return
+		}
 
 		json.NewEncoder(w).Encode(map[string]string{
 			"abstract": abstract,
@@ -409,7 +426,11 @@ func registerRoutes() {
 			setActivePrompt(currentChain.PromptID)
 		}
 
-		rootChain.SaveChainToFile("chain_history.json")
+		if err := saveCurrentChain(); err != nil {
+			logPrintf("%s Failed to persist switch to main branch: %v\n", tagError, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 
 		// log
 		tailPreview := "(empty / new chapter)"
@@ -441,8 +462,11 @@ func registerRoutes() {
 
 		if currentChain != nil {
 			currentChain.EditAbstract(body.Abstract)
-			// Persist immediately to prevent data loss
-			rootChain.SaveChainToFile("chain_history.json")
+			if err := saveCurrentChain(); err != nil {
+				logPrintf("%s Failed to persist edited abstract: %v\n", tagError, err)
+				http.Error(w, "Failed to persist abstract", http.StatusInternalServerError)
+				return
+			}
 
 			w.WriteHeader(http.StatusOK)
 			json.NewEncoder(w).Encode(map[string]string{"status": "success"})
@@ -481,7 +505,12 @@ func registerRoutes() {
 
 		// Update pointer and persist state
 		currentChain = newNode
-		rootChain.SaveChainToFile("chain_history.json")
+		if err := saveCurrentChain(); err != nil {
+			logPrintf("%s Failed to persist main branch archive: %v\n", tagError, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "Failed to persist archive"})
+			return
+		}
 
 		preview := strings.ReplaceAll(safeTruncate(oldAbstract, 60), "\n", " ")
 		logPrintf("%s [Archive] Main branch archived successfully! Started new chapter (chain_history.json updated)\n", tagOK)
@@ -498,4 +527,269 @@ func registerRoutes() {
 
 	http.HandleFunc("/api/upload-doc", uploadDocHandler)
 	http.HandleFunc("/api/edit-latest-ai", editLatestAiHandler)
+
+	// ==================== SESSION CRUD ROUTES ====================
+
+	// 1. List all sessions
+	http.HandleFunc("/api/sessions", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+
+		if sessionStore == nil {
+			http.Error(w, "Session store not initialized", http.StatusInternalServerError)
+			return
+		}
+
+		sessions := sessionStore.ListSessions()
+		activeFile := sessionStore.GetActiveFilename()
+
+		type sessionResponseItem struct {
+			File      string `json:"file"`
+			Title     string `json:"title"`
+			CreatedAt int64  `json:"created_at"`
+			UpdatedAt int64  `json:"updated_at"`
+			IsCurrent bool   `json:"is_current"`
+		}
+
+		resp := make([]sessionResponseItem, len(sessions))
+		for i, s := range sessions {
+			resp[i] = sessionResponseItem{
+				File:      s.File,
+				Title:     s.Title,
+				CreatedAt: s.CreatedAt,
+				UpdatedAt: s.UpdatedAt,
+				IsCurrent: s.File == activeFile,
+			}
+		}
+
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			logPrintf("%s Failed to encode sessions list: %v\n", tagError, err)
+		}
+	})
+
+	// 2. Create new session (Push to topmost)
+	http.HandleFunc("/api/sessions/create", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+
+		if sessionStore == nil {
+			http.Error(w, "Session store not initialized", http.StatusInternalServerError)
+			return
+		}
+
+		// Save current session before creating a new one
+		if err := saveCurrentChain(); err != nil {
+			logPrintf("%s Warning: failed to save current session before creating new: %v\n", tagWarn, err)
+		}
+
+		var req struct {
+			Title string `json:"title"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+
+		// Create session entry in index
+		newMeta, err := sessionStore.CreateSession(req.Title)
+		if err != nil {
+			http.Error(w, "Failed to create session: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		// Initialize fresh tree in memory and assign to rootChain
+		mu.Lock()
+		rootChain = NewChatChain()
+		rootChain.PromptID = config.Active
+		currentChain = rootChain
+		mu.Unlock()
+
+		// Persist the fresh empty tree into the newly allocated file
+		if err := saveCurrentChain(); err != nil {
+			logPrintf("%s Failed to initialize empty file for new session '%s': %v\n", tagError, newMeta.File, err)
+			http.Error(w, "Failed to persist new session file: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		// Clear KV cache and vector DB for fresh conversation
+		customURL := r.URL.Query().Get("custom_url")
+		eraseAllLlamaSlots(customURL)
+		if err := ClearVectorDB(); err != nil {
+			logPrintf("%s Failed to reset vector DB on create session: %v\n", tagWarn, err)
+		}
+
+		logPrintf("%s Created and activated new session '%s' (Title: \"%s\")\n", tagOK, newMeta.File, newMeta.Title)
+
+		w.WriteHeader(http.StatusCreated)
+		if err := json.NewEncoder(w).Encode(newMeta); err != nil {
+			logPrintf("%s Failed to encode new session response: %v\n", tagError, err)
+		}
+	})
+
+	// 3. Switch active session
+	http.HandleFunc("/api/sessions/switch", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		var req struct {
+			File string `json:"file"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.File) == "" {
+			http.Error(w, "Invalid session filename", http.StatusBadRequest)
+			return
+		}
+
+		if sessionStore == nil {
+			http.Error(w, "Session store not initialized", http.StatusInternalServerError)
+			return
+		}
+
+		targetFile := filepath.Base(req.File)
+		if targetFile == sessionStore.GetActiveFilename() {
+			w.WriteHeader(http.StatusOK)
+			return // Already active, noop
+		}
+
+		// Save current conversation before switching
+		if err := saveCurrentChain(); err != nil {
+			logPrintf("%s Warning: failed to save current session before switching: %v\n", tagWarn, err)
+		}
+
+		// Switch pointer in store
+		if err := sessionStore.SwitchActive(targetFile); err != nil {
+			http.Error(w, "Session not found: "+err.Error(), http.StatusNotFound)
+			return
+		}
+
+		// Load target session from disk
+		targetPath := sessionStore.GetActiveFilePath()
+		loadedRoot, err := LoadChainFromFile(targetPath)
+		if err != nil {
+			logPrintf("%s Failed to load target session '%s': %v\n", tagError, targetPath, err)
+			http.Error(w, "Failed to load session file", http.StatusInternalServerError)
+			return
+		}
+
+		// Atomically swap memory pointers
+		mu.Lock()
+		rootChain = loadedRoot
+		currentChain = rootChain
+		for currentChain.DialogMain != nil {
+			currentChain = currentChain.DialogMain
+		}
+		activePID := currentChain.PromptID
+		mu.Unlock()
+
+		if activePID != "" {
+			setActivePrompt(activePID)
+		}
+
+		// Clear KV cache and vector DB to isolate context
+		customURL := r.URL.Query().Get("custom_url")
+		eraseAllLlamaSlots(customURL)
+		if err := ClearVectorDB(); err != nil {
+			logPrintf("%s Failed to reset vector DB on session switch: %v\n", tagWarn, err)
+		}
+
+		logPrintf("%s Switched active session to '%s'\n", tagOK, targetFile)
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// 4. Rename session title
+	http.HandleFunc("/api/sessions/rename", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		var req struct {
+			File  string `json:"file"`
+			Title string `json:"title"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid request body", http.StatusBadRequest)
+			return
+		}
+
+		if sessionStore == nil {
+			http.Error(w, "Session store not initialized", http.StatusInternalServerError)
+			return
+		}
+
+		if err := sessionStore.RenameSession(req.File, req.Title); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		logPrintf("%s Renamed session '%s' to \"%s\"\n", tagOK, filepath.Base(req.File), strings.TrimSpace(req.Title))
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// 5. Delete session
+	http.HandleFunc("/api/sessions/delete", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		var req struct {
+			File string `json:"file"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.File) == "" {
+			http.Error(w, "Invalid session filename", http.StatusBadRequest)
+			return
+		}
+
+		if sessionStore == nil {
+			http.Error(w, "Session store not initialized", http.StatusInternalServerError)
+			return
+		}
+
+		targetFile := filepath.Base(req.File)
+		wasActive := (targetFile == sessionStore.GetActiveFilename())
+
+		if err := sessionStore.DeleteSession(targetFile); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		logPrintf("%s Deleted session '%s'\n", tagOK, targetFile)
+
+		// If the active session was deleted, reload the new fallback active session into memory
+		if wasActive {
+			newActivePath := sessionStore.GetActiveFilePath()
+			loadedRoot, err := LoadChainFromFile(newActivePath)
+			if err != nil || loadedRoot == nil {
+				loadedRoot = NewChatChain()
+				loadedRoot.PromptID = config.Active
+				mu.Lock()
+				rootChain = loadedRoot
+				currentChain = rootChain
+				mu.Unlock()
+				_ = saveCurrentChain()
+			} else {
+				mu.Lock()
+				rootChain = loadedRoot
+				currentChain = rootChain
+				for currentChain.DialogMain != nil {
+					currentChain = currentChain.DialogMain
+				}
+				activePID := currentChain.PromptID
+				mu.Unlock()
+				if activePID != "" {
+					setActivePrompt(activePID)
+				}
+			}
+
+			customURL := r.URL.Query().Get("custom_url")
+			eraseAllLlamaSlots(customURL)
+			_ = ClearVectorDB()
+		}
+
+		w.WriteHeader(http.StatusOK)
+	})
 }

@@ -552,6 +552,26 @@ func startServer(cfg *cliConfig) {
 	}
 }
 
+// saveCurrentChain persists the current in-memory chat tree into the active session file tracked by sessionStore.
+func saveCurrentChain() error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	if rootChain == nil {
+		return fmt.Errorf("rootChain is nil, nothing to save")
+	}
+	if sessionStore == nil {
+		return fmt.Errorf("sessionStore is not initialized")
+	}
+
+	targetPath := sessionStore.GetActiveFilePath()
+	if err := rootChain.SaveChainToFile(targetPath); err != nil {
+		logPrintf("%s Failed to persist chat tree to '%s': %v\n", tagError, targetPath, err)
+		return err
+	}
+	return nil
+}
+
 func main() {
 	cfg, shouldExit := parseCLI()
 	if shouldExit {

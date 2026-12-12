@@ -286,9 +286,17 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: time.Now().UnixMilli(),
 		})
 
-		mu.Lock()
-		rootChain.SaveChainToFile("chain_history.json")
-		mu.Unlock()
+		// save to json file
+		if err := saveCurrentChain(); err != nil {
+			logPrintf("%s Failed to persist conversation after AI response: %v\n", tagError, err)
+		} else {
+			// Bump session to index 0 (topmost) only if disk persistence succeeded
+			if sessionStore != nil {
+				if touchErr := sessionStore.TouchActive(truncateRunes(body.Message, 24)); touchErr != nil {
+					logPrintf("%s Warning: failed to touch active session in index: %v\n", tagWarn, touchErr)
+				}
+			}
+		}
 	} else {
 		rollbackHistory(localChain)
 	}
@@ -535,38 +543,44 @@ func eraseAllLlamaSlots(customURL string) {
 	}()
 }
 
+// apiNewChatHandler resets the active session in-place (clears current conversation tree).
 func apiNewChatHandler(w http.ResponseWriter, r *http.Request) {
 	mu.Lock()
-	// Initialize a clean tree root node in memory
+	// Initialize a clean tree root node in memory for the CURRENT active file
 	rootChain = NewChatChain()
 	rootChain.PromptID = config.Active
-
 	currentChain = rootChain
-
-	// Overwrite chain_history.json with this new empty tree
-	rootChain.SaveChainToFile("chain_history.json")
 	mu.Unlock()
 
-	// Dynamically erase llama.cpp slot 0 cache
+	// Persist the empty tree directly into the active file
+	if err := saveCurrentChain(); err != nil {
+		logPrintf("%s Failed to reset active session tree on clear: %v\n", tagError, err)
+		http.Error(w, "Failed to clear current session", http.StatusInternalServerError)
+		return
+	}
+
+	// Dynamically erase llama.cpp slot cache
 	customURL := r.URL.Query().Get("custom_url")
 	eraseAllLlamaSlots(customURL)
 
-	// Clean up chromem-go in-memory collections and disk .gob files
+	// Clean up vector DB in-memory collections and disk files
 	if err := ClearVectorDB(); err != nil {
-		logPrintf("%s Failed to clean up vector database/gob files: %v\n", tagWarn, err)
+		logPrintf("%s Failed to reset vector database: %v\n", tagWarn, err)
 	} else {
-		logPrintf("%s Successfully reset chromem-go vector database and cleared persisted .gob files!\n", tagOK)
+		logPrintf("%s Vector database reset successfully on dialogue clear\n", tagOK)
 	}
 
+	// Reload queryEngine (data.bin)
 	if newEngine, err := query.NewEngine("data.bin"); err != nil {
-		logPrintf("%s Failed to reload data.bin on new chat: %v\n", tagError, err)
+		logPrintf("%s Failed to reload data.bin on clear: %v\n", tagError, err)
 	} else {
 		mu.Lock()
 		queryEngine = newEngine
 		mu.Unlock()
-		logPrintf("%s data.bin reloaded successfully on new chat! Total dialogue trees: %d\n", tagOK, len(newEngine.Records))
+		logPrintf("%s data.bin reloaded successfully! Total dialogue trees: %d\n", tagOK, len(newEngine.Records))
 	}
 
+	logPrintf("%s Current active dialogue cleared in-place (%s)\n", tagOK, sessionStore.GetActiveFilename())
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -912,8 +926,8 @@ func editLatestAiHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if rootChain != nil {
-		rootChain.SaveChainToFile("chain_history.json")
+	if err := saveCurrentChain(); err != nil {
+		logPrintf("%s Failed to save chat tree after editing AI message: %v\n", tagError, err)
 	}
 
 	w.Header().Set("Content-Type", "application/json")

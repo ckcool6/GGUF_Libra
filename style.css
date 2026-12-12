@@ -942,6 +942,7 @@ body.has-wallpaper footer p {
 }
 
 /* 10. Right Floating Action Buttons */
+body.has-wallpaper #open-sessions-btn,
 body.has-wallpaper #edit-latest-ai-btn,
 body.has-wallpaper #open-parser-btn,
 body.has-wallpaper #open-logs-btn {
@@ -953,6 +954,7 @@ body.has-wallpaper #open-logs-btn {
     color: #18181b;
 }
 
+.dark-mode-active.has-wallpaper #open-sessions-btn,
 .dark-mode-active.has-wallpaper #edit-latest-ai-btn,
 .dark-mode-active.has-wallpaper #open-parser-btn,
 .dark-mode-active.has-wallpaper #open-logs-btn {
@@ -1032,4 +1034,40 @@ body.has-wallpaper .markdown-body tbody tr:nth-child(even) {
 
 .dark-mode-active.has-wallpaper .markdown-body tbody tr:nth-child(even) {
     background-color: rgba(255, 255, 255, 0.045);
+}
+
+/* ========================================================================== */
+/* SESSIONS DRAWER ANIMATIONS                                                 */
+/* ========================================================================== */
+
+@keyframes drawer-slide-in {
+    from {
+        transform: translateX(100%);
+    }
+
+    to {
+        transform: translateX(0);
+    }
+}
+
+#sessions-drawer:not(.hidden) #sessions-panel {
+    animation: drawer-slide-in 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+#sessions-list {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 0, 0, 0.15) transparent;
+}
+
+#sessions-list::-webkit-scrollbar {
+    width: 4px;
+}
+
+#sessions-list::-webkit-scrollbar-thumb {
+    background-color: rgba(0, 0, 0, 0.15);
+    border-radius: 9999px;
+}
+
+.dark-mode-active #sessions-list::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.15);
 }

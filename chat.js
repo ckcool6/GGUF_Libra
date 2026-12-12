@@ -3146,6 +3146,204 @@ document.getElementById("copy-url-btn")?.addEventListener("click", () => {
     });
 });
 
+// ==================== SESSION DRAWER & CRUD PIPELINE ====================
+const openSessionsBtn = document.getElementById("open-sessions-btn");
+const sessionsDrawer = document.getElementById("sessions-drawer");
+const sessionsBackdrop = document.getElementById("sessions-backdrop");
+const closeSessionsBtn = document.getElementById("close-sessions-btn");
+const sessionsList = document.getElementById("sessions-list");
+const createSessionBtn = document.getElementById("create-session-btn");
+const sessionsCountBadge = document.getElementById("sessions-count-badge");
+
+// Format date timestamp to readable format, e.g. "12/12 15:30"
+function formatSessionDate(timestamp) {
+    if (!timestamp) return "";
+    const d = new Date(timestamp);
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    const hours = String(d.getHours()).padStart(2, "0");
+    const minutes = String(d.getMinutes()).padStart(2, "0");
+    return `${month}/${day} ${hours}:${minutes}`;
+}
+
+// Fetch all sessions from backend and render the drawer list
+async function loadSessionsList() {
+    if (!sessionsList) return;
+
+    try {
+        const res = await fetch("/api/sessions", { headers: getHeaders() });
+        if (!res.ok) throw new Error("Failed to load sessions");
+
+        const list = await res.json();
+        sessionsList.innerHTML = "";
+
+        if (sessionsCountBadge) {
+            sessionsCountBadge.innerText = String(list.length);
+        }
+
+        if (!list || list.length === 0) {
+            sessionsList.innerHTML = `
+                <div class="p-6 text-center text-xs text-gray-400 font-mono">
+                    No saved sessions
+                </div>`;
+            return;
+        }
+
+        list.forEach((item) => {
+            const isCurrent = Boolean(item.is_current);
+
+            const row = document.createElement("div");
+            row.className = `group relative flex items-center justify-between p-3 rounded-xl cursor-pointer text-xs transition-all border ${isCurrent
+                ? "bg-[#879A39]/12 border-[#879A39]/30 text-[#879A39] dark:bg-[#879A39]/15 dark:border-[#879A39]/40"
+                : "bg-black/[0.02] dark:bg-white/[0.02] border-transparent hover:border-black/10 dark:hover:border-white/10 text-gray-700 dark:text-[#CECDC3] hover:bg-black/5 dark:hover:bg-white/5"
+                }`;
+
+            row.innerHTML = `
+                <div class="flex flex-col min-w-0 flex-1 pr-2">
+                    <div class="flex items-center gap-1.5 mb-0.5">
+                        <span class="w-1.5 h-1.5 rounded-full shrink-0 ${isCurrent ? "bg-[#879A39]" : "bg-transparent"}"></span>
+                        <span class="truncate font-medium session-title-text">${item.title}</span>
+                    </div>
+                    <span class="text-[10px] text-gray-400 dark:text-[#878580] font-mono pl-3">
+                        ${formatSessionDate(item.updated_at)}
+                    </span>
+                </div>
+                <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                    <button class="rename-session-btn p-1.5 hover:bg-black/5 dark:hover:bg-white/10 rounded-lg text-gray-500 hover:text-amber-600 dark:hover:text-[#D0A215] transition-colors" title="Rename">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/>
+                        </svg>
+                    </button>
+                    <button class="delete-session-btn p-1.5 hover:bg-rose-50 dark:hover:bg-[#AF3029]/20 rounded-lg text-gray-500 hover:text-rose-600 dark:hover:text-[#D14D41] transition-colors" title="Delete">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                        </svg>
+                    </button>
+                </div>
+            `;
+
+            // Switch session on row click
+            row.addEventListener("click", async (e) => {
+                if (e.target.closest("button")) return;
+                if (isCurrent) {
+                    closeSessionsDrawer();
+                    return;
+                }
+
+                try {
+                    const switchRes = await fetch("/api/sessions/switch", {
+                        method: "POST",
+                        headers: getHeaders(),
+                        body: JSON.stringify({ file: item.file }),
+                    });
+                    if (!switchRes.ok) throw new Error("Failed to switch session");
+
+                    closeSessionsDrawer();
+                    await loadHistory();
+                    get_ctx_usage();
+                } catch (err) {
+                    alert("Error switching session: " + err.message);
+                }
+            });
+
+            // Rename session action
+            row.querySelector(".rename-session-btn").addEventListener("click", async (e) => {
+                e.stopPropagation();
+                const newTitle = prompt("Enter new session title:", item.title);
+                if (!newTitle || newTitle.trim() === "" || newTitle.trim() === item.title) return;
+
+                try {
+                    const renameRes = await fetch("/api/sessions/rename", {
+                        method: "POST",
+                        headers: getHeaders(),
+                        body: JSON.stringify({ file: item.file, title: newTitle.trim() }),
+                    });
+                    if (!renameRes.ok) throw new Error("Failed to rename session");
+                    await loadSessionsList();
+                } catch (err) {
+                    alert("Rename failed: " + err.message);
+                }
+            });
+
+            // Delete session action
+            row.querySelector(".delete-session-btn").addEventListener("click", async (e) => {
+                e.stopPropagation();
+                const confirmed = await showConfirm(`Delete dialogue "${item.title}"?`);
+                if (!confirmed) return;
+
+                try {
+                    const delRes = await fetch("/api/sessions/delete", {
+                        method: "POST",
+                        headers: getHeaders(),
+                        body: JSON.stringify({ file: item.file }),
+                    });
+                    if (!delRes.ok) throw new Error("Failed to delete session");
+
+                    if (isCurrent) {
+                        await loadHistory();
+                        get_ctx_usage();
+                    }
+                    await loadSessionsList();
+                } catch (err) {
+                    alert("Delete failed: " + err.message);
+                }
+            });
+
+            sessionsList.appendChild(row);
+        });
+    } catch (err) {
+        console.error("Failed to load sessions:", err);
+    }
+}
+
+function openSessionsDrawer() {
+    if (!sessionsDrawer) return;
+    sessionsDrawer.classList.remove("hidden");
+    loadSessionsList();
+}
+
+function closeSessionsDrawer() {
+    if (!sessionsDrawer) return;
+    sessionsDrawer.classList.add("hidden");
+}
+
+if (openSessionsBtn) openSessionsBtn.addEventListener("click", openSessionsDrawer);
+if (closeSessionsBtn) closeSessionsBtn.addEventListener("click", closeSessionsDrawer);
+if (sessionsBackdrop) sessionsBackdrop.addEventListener("click", closeSessionsDrawer);
+
+// Handle + Create Chat button
+if (createSessionBtn) {
+    createSessionBtn.addEventListener("click", async () => {
+        try {
+            createSessionBtn.disabled = true;
+            createSessionBtn.classList.add("opacity-60");
+
+            const customUrl = localStorage.getItem("custom_api_url") || "";
+            const res = await fetch(`/api/sessions/create?custom_url=${encodeURIComponent(customUrl)}`, {
+                method: "POST",
+                headers: getHeaders(),
+                body: JSON.stringify({ title: "New Chat" }),
+            });
+
+            if (!res.ok) throw new Error("Failed to create new session");
+
+            closeSessionsDrawer();
+            await loadHistory();
+            chatBox.innerHTML = `
+                <div class="message-row flex justify-start items-start gap-3 mb-8">
+                    ${getAiAvatarHtml()}
+                    <div class="ai-bubble p-4 rounded-2xl max-w-[85%] markdown-body">Hello!</div>
+                </div>`;
+            get_ctx_usage();
+        } catch (err) {
+            alert("Create session error: " + err.message);
+        } finally {
+            createSessionBtn.disabled = false;
+            createSessionBtn.classList.remove("opacity-60");
+        }
+    });
+}
+
 // ==================== BROWSER LIFELINE ====================
 function initLifeline() {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
