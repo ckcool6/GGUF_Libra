@@ -45,6 +45,15 @@ const CHECKPOINT_MAIN_HTML = `
   <path d="M17 14h4v3h-4"/>
 </svg>
 `
+
+// Rollback / Undo icon
+const ROLLBACK_ICON_HTML = `
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -0.125em;">
+  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+  <path d="M3 3v5h5"/>
+</svg>
+`;
+
 const SANDBOX_HTML = `
 <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -0.125em;">
   <path d="M12 10a6 6 0 0 0-6-6H3v2a6 6 0 0 0 6 6h3"/>
@@ -1131,12 +1140,15 @@ async function doForkSide(withSummary, preferredPromptId = null) {
             withSummary = true;
         }
 
-        // 1. Check if a summary already exists on the latest active node
-        const lastNotebookBar = document.querySelector(".notebook-bar:last-of-type");
+        // 1. Check if a valid summary already exists on the latest active node
+        const notebookBars = document.querySelectorAll("#chat-box .notebook-bar");
+        const lastNotebookBar = notebookBars[notebookBars.length - 1];
         const summaryBox = lastNotebookBar?.parentElement?.querySelector(".summary-box");
-        let existingSummary =
-            summaryBox?.querySelector("textarea")?.value?.trim() ||
-            summaryBox?.querySelector(".summary-content")?.textContent?.trim();
+        const hasValidSummaryBox = summaryBox && !summaryBox.querySelector(".text-rose-500");
+        let existingSummary = hasValidSummaryBox
+            ? (summaryBox.querySelector("textarea")?.value?.trim() ||
+                summaryBox.querySelector(".summary-content")?.textContent?.trim())
+            : "";
 
         let modalResult = null;
 
@@ -1462,6 +1474,11 @@ function createNotebookBar() {
                 <span>Merge</span>
             </button>
 
+            <button class="rollback-btn flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#1C1B1A] border border-gray-200/90 dark:border-[#282726] text-gray-700 dark:text-[#CECDC3] hover:text-amber-600 dark:hover:text-[#D0A215] hover:border-amber-300 dark:hover:border-[#D0A215]/30 hover:bg-amber-50/60 dark:hover:bg-[#AD8301]/10 shadow-xs active:scale-[0.98] transition-all" title="Rollback to previous summary checkpoint in current branch">
+                <span>${ROLLBACK_ICON_HTML}</span>
+                <span>Rollback</span>
+            </button>
+
             <button class="archive-btn flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#1C1B1A] border border-gray-200/90 dark:border-[#282726] text-gray-700 dark:text-[#CECDC3] hover:text-blue-600 dark:hover:text-[#4385BE] hover:border-blue-300 dark:hover:border-[#4385BE]/30 hover:bg-blue-50/60 dark:hover:bg-[#205EA6]/10 shadow-xs active:scale-[0.98] transition-all">
                 <span>${CHECKPOINT_MAIN_HTML}</span>
                 <span>Checkpoint Main</span>
@@ -1600,6 +1617,7 @@ function createNotebookBar() {
 
             // Create yellow dashed summary container
             summaryBox = document.createElement("div");
+            summaryBox.dataset.currentChapter = "true";
             summaryBox.className =
                 "summary-box w-full mt-3 p-3.5 border-2 border-dashed border-amber-400/80 dark:border-amber-500/70 bg-amber-50/40 dark:bg-amber-950/20 rounded-xl text-xs text-gray-700 dark:text-gray-200 font-sans shadow-sm transition-all";
 
@@ -1614,10 +1632,11 @@ function createNotebookBar() {
                 </div>
             </div>
             <div class="summary-content markdown-body text-xs opacity-90">processing...</div>
-        `;
+            `;
 
             if (notebookBar.parentElement) {
-                notebookBar.parentElement.appendChild(summaryBox);
+                // Insert summaryBox before notebookBar so the action bar stays at the bottom (consistent with loadHistory)
+                notebookBar.parentElement.insertBefore(summaryBox, notebookBar);
             } else {
                 notebookBar.appendChild(summaryBox);
             }
@@ -1645,6 +1664,15 @@ function createNotebookBar() {
 
                 const data = await res.json();
                 const textResult = data.abstract || data.DialogAbstract || "";
+
+                // Remove stale summary boxes from earlier turns in the same active chapter
+                document
+                    .querySelectorAll('#chat-box .summary-box[data-current-chapter="true"]')
+                    .forEach((oldBox) => {
+                        if (oldBox !== summaryBox) {
+                            oldBox.remove();
+                        }
+                    });
 
                 // Create textarea
                 const textarea = document.createElement("textarea");
@@ -1768,6 +1796,59 @@ function createNotebookBar() {
             switchBtn.innerHTML = `<span class="text-rose-500 font-bold">×</span> Discard`;
         }
     });
+
+    // Bind Rollback Previous Summary event
+    const rollbackBtn = notebookBar.querySelector(".rollback-btn");
+    if (rollbackBtn) {
+        rollbackBtn.addEventListener("click", async () => {
+            const confirmed = await showConfirm(
+                "Are you sure you want to rollback to the previous checkpoint in this branch? The current chapter will be discarded."
+            );
+            if (!confirmed) return;
+
+            // Abort any ongoing stream generation to avoid stale response race conditions
+            if (chatAbortController) {
+                chatAbortController.abort();
+                chatAbortController = null;
+            }
+            loading.classList.add("hidden");
+            sendBtn.classList.remove("is-loading");
+            sendBtn.innerHTML = SEND_ICON_HTML;
+
+            const originalContent = rollbackBtn.innerHTML;
+
+            try {
+                rollbackBtn.innerHTML = `<span class="animate-spin">${LOADING_HTML}</span> Rolling back...`;
+                rollbackBtn.disabled = true;
+
+                const customUrl = localStorage.getItem("custom_api_url") || "";
+                const res = await fetch("/api/rollback-summary", {
+                    method: "POST",
+                    headers: getHeaders(),
+                    body: JSON.stringify({ custom_url: customUrl }),
+                });
+
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(errData.error || "Failed to rollback to previous checkpoint");
+                }
+
+                // Reload conversation history to re-render pruned tree
+                await loadHistory();
+                get_ctx_usage();
+
+                // Smooth scroll to the end of the restored chapter
+                setTimeout(() => {
+                    chatBox.scrollTo({ top: chatBox.scrollHeight, behavior: "smooth" });
+                }, 50);
+            } catch (err) {
+                console.error("Rollback failed:", err);
+                alert(err.message);
+                rollbackBtn.innerHTML = originalContent;
+                rollbackBtn.disabled = false;
+            }
+        });
+    }
 
     return notebookBar;
 }

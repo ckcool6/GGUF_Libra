@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/json"
 	"gguf-libra/platform"
+	"io"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -535,6 +536,76 @@ func registerRoutes() {
 		json.NewEncoder(w).Encode(map[string]string{
 			"status":  "success",
 			"message": "Main branch archived, started a new chapter",
+		})
+	})
+
+	// API endpoint for rolling back to the previous summary checkpoint within the current branch
+	http.HandleFunc("/api/rollback-summary", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		var req struct {
+			CustomUrl string `json:"custom_url"`
+		}
+		if r.Body != nil {
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+				w.WriteHeader(http.StatusBadRequest)
+				json.NewEncoder(w).Encode(map[string]string{"error": "Malformed JSON request body"})
+				return
+			}
+		}
+		if req.CustomUrl == "" {
+			req.CustomUrl = r.URL.Query().Get("custom_url")
+		}
+
+		mu.Lock()
+		if rootChain == nil || currentChain == nil {
+			mu.Unlock()
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "Dialogue session not initialized"})
+			return
+		}
+
+		// Execute same-branch summary rollback
+		parentNode, err := rootChain.RollbackPreviousSummary(currentChain)
+		if err != nil {
+			mu.Unlock()
+			logPrintf("%s [Rollback] Action rejected: %v\n", tagWarn, err)
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+
+		// Repoint active pointer to parent checkpoint node
+		currentChain = parentNode
+
+		// Restore active persona prompt from parent node
+		if currentChain != nil && currentChain.PromptID != "" {
+			setActivePrompt(currentChain.PromptID)
+		}
+		mu.Unlock()
+
+		// Persist pruned tree to session JSON file
+		if err := saveCurrentChain(); err != nil {
+			logPrintf("%s Failed to persist rollback chain: %v\n", tagError, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "Failed to persist rollback"})
+			return
+		}
+
+		// Erase KV cache to prevent stale attention context pollution
+		eraseAllLlamaSlots(req.CustomUrl)
+
+		logPrintf("%s [Rollback] Successfully rolled back to previous checkpoint in current branch!\n", tagOK)
+		logPrintf("  - Active Branch : %s\n", getCurrentBranchName(currentChain))
+		logPrintf("  - Active Prompt : %s\n", currentChain.PromptID)
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{
+			"status":  "success",
+			"message": "Successfully rolled back to previous checkpoint",
 		})
 	})
 

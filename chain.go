@@ -418,3 +418,71 @@ func markChainDiscarded(chain *chatChain) {
 	markChainDiscarded(chain.DialogSide)
 	markChainDiscarded(chain.DialogMain)
 }
+
+// RollbackPreviousSummary rolls back to the previous summary checkpoint node within the current branch.
+// Strict constraint: Operates strictly within the same branch; crossing branch boundaries is prohibited.
+// Returns the parent node pointer upon success, or an error if rollback cannot be performed.
+func (root *chatChain) RollbackPreviousSummary(current *chatChain) (*chatChain, error) {
+	if root == nil || current == nil {
+		return nil, fmt.Errorf("node cannot be nil")
+	}
+
+	// 1. Traverse the tree to locate the direct parent of the current node
+	var parent *chatChain
+	var isSideChild bool
+	var findParent func(node *chatChain) bool
+
+	findParent = func(node *chatChain) bool {
+		if node == nil {
+			return false
+		}
+		// Check if current is the direct sequential child on main path
+		if node.DialogMain == current {
+			parent = node
+			isSideChild = false
+			return true
+		}
+		// Check if current is the direct child on side branch fork
+		if node.DialogSide == current {
+			parent = node
+			isSideChild = true
+			return true
+		}
+
+		// Recursively traverse main and side branches
+		if findParent(node.DialogMain) {
+			return true
+		}
+		if findParent(node.DialogSide) {
+			return true
+		}
+		return false
+	}
+
+	findParent(root)
+
+	// 2. Boundary Check 1: Root chapter verification
+	if parent == nil {
+		if current.BranchColor == GreenNode {
+			return nil, fmt.Errorf("already at the initial chapter of side branch, cannot rollback")
+		}
+		return nil, fmt.Errorf("already at the initial chapter of main branch, cannot rollback")
+	}
+
+	// 3. Boundary Check 2 (Branch Lock): Parent branch color must match current branch color.
+	// For instance, if current is the first side node (GreenNode) branched from a main node (YellowNode),
+	// rollback is rejected because exiting a side branch must be done via Discard.
+	if parent.BranchColor != current.BranchColor {
+		return nil, fmt.Errorf("cannot rollback across branch boundary (use Discard to exit side branch)")
+	}
+
+	// 4. Decouple: Sever the matching branch reference from parent to current node (prune child node)
+	if isSideChild {
+		parent.DialogSide = nil
+	} else {
+		parent.DialogMain = nil
+	}
+
+	// 5. Return parent node to become the new active chain head
+	return parent, nil
+}
