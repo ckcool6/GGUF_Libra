@@ -38,13 +38,20 @@ const SIDE_BRANCH_HTML = `
   <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
 </svg>
 `
-const CHECKPOINT_MAIN_HTML = `
+
+// Compress context icon
+const COMPRESS_ICON_HTML = `
 <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -0.125em;">
-  <rect width="14" height="18" x="3" y="3" rx="2"/>
-  <path d="M17 7h4v3h-4"/>
-  <path d="M17 14h4v3h-4"/>
+  <path d="M12 22v-6"/>
+  <path d="M12 8V2"/>
+  <path d="M4 12H2"/>
+  <path d="M10 12H8"/>
+  <path d="M16 12h-2"/>
+  <path d="M22 12h-2"/>
+  <path d="m15 19-3-3-3 3"/>
+  <path d="m15 5-3 3-3-3"/>
 </svg>
-`
+`;
 
 // Rollback / Undo icon
 const ROLLBACK_ICON_HTML = `
@@ -1480,8 +1487,8 @@ function createNotebookBar() {
             </button>
 
             <button class="archive-btn flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#1C1B1A] border border-gray-200/90 dark:border-[#282726] text-gray-700 dark:text-[#CECDC3] hover:text-blue-600 dark:hover:text-[#4385BE] hover:border-blue-300 dark:hover:border-[#4385BE]/30 hover:bg-blue-50/60 dark:hover:bg-[#205EA6]/10 shadow-xs active:scale-[0.98] transition-all">
-                <span>${CHECKPOINT_MAIN_HTML}</span>
-                <span>Checkpoint Main</span>
+                <span>${COMPRESS_ICON_HTML}</span>
+                <span>Compress</span>
             </button>
         </div>
     `;
@@ -1497,14 +1504,14 @@ function createNotebookBar() {
     archiveBtn.addEventListener("click", async () => {
         const indicator = document.getElementById("branch-indicator");
         if (indicator && indicator.innerText.includes("side")) {
-            alert("Cannot checkpoint main while in a side branch! Please switch back to main or merge first.");
+            alert("Cannot compress while in a side branch! Please switch back to main or merge first.");
             return;
         }
 
         const originalContent = archiveBtn.innerHTML;
 
         try {
-            archiveBtn.innerHTML = `<span class="text-blue-500 animate-spin">${LOADING_HTML}</span> Archiving...`;
+            archiveBtn.innerHTML = `<span class="text-blue-500 animate-spin">${LOADING_HTML}</span> Compressing...`;
             archiveBtn.disabled = true;
 
             let res = await fetch("/api/archive-main", {
@@ -1514,7 +1521,7 @@ function createNotebookBar() {
 
             // If no summary exists, prompt to generate summary first
             if (res.status === 412) {
-                alert("Please click Summary to generate a summary before archiving.");
+                alert("Please click Summary to generate a summary before compressing.");
                 archiveBtn.innerHTML = originalContent;
                 archiveBtn.disabled = false;
                 return;
@@ -1533,7 +1540,7 @@ function createNotebookBar() {
                 }, 50);
             } else {
                 const err = await res.json();
-                alert(err.error || "Archive failed");
+                alert(err.error || "Compress failed");
                 archiveBtn.innerHTML = originalContent;
                 archiveBtn.disabled = false;
             }
