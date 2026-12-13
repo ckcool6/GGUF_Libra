@@ -813,6 +813,18 @@ body.has-wallpaper .notebook-bar .archive-btn:hover {
     border-color: rgba(96, 165, 250, 0.25);
 }
 
+body.has-wallpaper .notebook-bar .rollback-btn:hover {
+    color: #d97706;
+    background-color: rgba(254, 243, 199, 0.85);
+    border-color: rgba(245, 158, 11, 0.3);
+}
+
+.dark-mode-active.has-wallpaper .notebook-bar .rollback-btn:hover {
+    color: #fbbf24;
+    background-color: rgba(120, 53, 15, 0.35);
+    border-color: rgba(251, 191, 36, 0.25);
+}
+
 /* Fork Options Popover */
 body.has-wallpaper .notebook-bar .fork-options-popover {
     background-color: rgba(255, 255, 255, 0.88);
