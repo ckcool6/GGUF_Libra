@@ -241,6 +241,14 @@ async function initPromptSelect() {
                         return;
                     }
 
+                    // Disallow switching persona while inside a side branch
+                    if (SideTracker.isSide()) {
+                        menuEl.classList.add("hidden");
+                        if (arrowEl) arrowEl.style.transform = "";
+                        alert("Cannot switch persona inside a side branch. Please Merge or Discard back to Main first.");
+                        return;
+                    }
+
                     // Check if the current session already has ongoing conversation history
                     const hasUserMessages = document.querySelectorAll("#chat-box .user-bubble").length > 0;
 
@@ -1495,29 +1503,37 @@ function createNotebookBar() {
 
     const isSide = SideTracker.isSide();
 
-    // Archive event
-    const archiveBtn = notebookBar.querySelector(".archive-btn");
-    if (isSide && archiveBtn) {
-        archiveBtn.classList.add("hidden");
+    // Hide Side Chat button inside side branch; keep Compress available in both main and side branches
+    const forkSideWrapper = notebookBar.querySelector(".fork-side-btn")?.parentElement;
+    if (isSide && forkSideWrapper) {
+        forkSideWrapper.classList.remove("inline-block");
+        forkSideWrapper.classList.add("hidden");
     }
 
-    archiveBtn.addEventListener("click", async () => {
-        const indicator = document.getElementById("branch-indicator");
-        if (indicator && indicator.innerText.includes("side")) {
-            alert("Cannot compress while in a side branch! Please switch back to main or merge first.");
-            return;
-        }
+    // Compress event (Main -> /api/archive-main, Side -> /api/fork-side)
+    const archiveBtn = notebookBar.querySelector(".archive-btn");
 
+    archiveBtn.addEventListener("click", async () => {
+        const inSideBranch = SideTracker.isSide();
         const originalContent = archiveBtn.innerHTML;
 
         try {
             archiveBtn.innerHTML = `<span class="text-blue-500 animate-spin">${LOADING_HTML}</span> Compressing...`;
             archiveBtn.disabled = true;
 
-            let res = await fetch("/api/archive-main", {
-                method: "POST",
-                headers: getHeaders(),
-            });
+            const endpoint = inSideBranch ? "/api/fork-side" : "/api/archive-main";
+            const fetchOptions = inSideBranch
+                ? {
+                    method: "POST",
+                    headers: getHeaders(),
+                    body: JSON.stringify({ with_summary: true }),
+                }
+                : {
+                    method: "POST",
+                    headers: getHeaders(),
+                };
+
+            let res = await fetch(endpoint, fetchOptions);
 
             // If no summary exists, prompt to generate summary first
             if (res.status === 412) {
@@ -1532,6 +1548,7 @@ function createNotebookBar() {
 
                 setTimeout(() => {
                     loadHistory().then(() => {
+                        get_ctx_usage();
                         // Scroll to bottom after history reload is complete
                         setTimeout(() => {
                             chatBox.scrollTop = chatBox.scrollHeight;
@@ -1539,7 +1556,7 @@ function createNotebookBar() {
                     });
                 }, 50);
             } else {
-                const err = await res.json();
+                const err = await res.json().catch(() => ({}));
                 alert(err.error || "Compress failed");
                 archiveBtn.innerHTML = originalContent;
                 archiveBtn.disabled = false;
