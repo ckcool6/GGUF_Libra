@@ -280,11 +280,14 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	aiFullContent, streamSuccess := forwardStreamData(w, r, resp.Body, searchSources, remainingCredits)
 
 	if streamSuccess || aiFullContent != "" {
+		mu.Lock()
 		localChain.DialogContent.ChatHistory = append(localChain.DialogContent.ChatHistory, Message{
 			Role:      "assistant",
 			Content:   aiFullContent,
 			CreatedAt: time.Now().UnixMilli(),
 		})
+		localChain.NeedsSummary = true
+		mu.Unlock()
 
 		// save to json file
 		if err := saveCurrentChain(); err != nil {
@@ -397,7 +400,9 @@ func apiHistoryHandler(w http.ResponseWriter, r *http.Request) {
 
 			if len(nodeMsgs) > 0 {
 				lastIdx := len(nodeMsgs) - 1
-				nodeMsgs[lastIdx].Abstract = node.DialogAbstract
+				if !node.NeedsSummary {
+					nodeMsgs[lastIdx].Abstract = node.DialogAbstract
+				}
 
 				if len(node.HistoryArchives) > 0 {
 					for _, archChain := range node.HistoryArchives {

@@ -38,6 +38,7 @@ type chatChain struct {
 	ActiveThoughtChain string `json:"ActiveThoughtChain"`
 	PromptID           string `json:"prompt_id"`
 	IsDiscarded        bool   `json:"is_discarded,omitempty"`
+	NeedsSummary       bool   `json:"needs_summary,omitempty"`
 }
 
 // init
@@ -58,6 +59,7 @@ func (chain *chatChain) initChatChain() {
 	chain.DialogSide = nil
 	chain.BranchColor = YellowNode
 	chain.IsForkedNode = false
+	chain.NeedsSummary = true
 }
 
 // NewChatChain creates and returns an initialized chatChain node pointer
@@ -179,6 +181,7 @@ func (chain *chatChain) GenerateAbstract(customUrl, customKey string) (string, e
 		}
 
 		chain.DialogAbstract = abstract
+		chain.NeedsSummary = false
 
 		preview := strings.ReplaceAll(safeTruncate(abstract, 80), "\n", " ")
 		logPrintf("%s [Abstract] Generated in %.2fs (%d chars): \"%s...\"\n",
@@ -226,6 +229,7 @@ func (chain *chatChain) AppendSideBranchNode(withSummary bool) *chatChain {
 
 	// Inject previous context summary only if requested and available
 	if withSummary && chain.DialogAbstract != "" {
+		newNode.DialogAbstract = chain.DialogAbstract
 		newNode.DialogContent.ChatHistory = append(newNode.DialogContent.ChatHistory, Message{
 			Role:    "system",
 			Content: "[Previous Context / Context Summary]:\n" + chain.DialogAbstract,
@@ -377,6 +381,8 @@ func (chain *chatChain) EditAbstract(newAbstract string) {
 		return
 	}
 	chain.DialogAbstract = newAbstract
+	chain.NeedsSummary = strings.TrimSpace(newAbstract) == ""
+
 }
 
 // SaveChainToFile serializes and persists chain to JSON file

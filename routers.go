@@ -226,8 +226,21 @@ func registerRoutes() {
 	http.HandleFunc("/api/fork-side", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 
+		hasUserOrAiMsg := false
+		if currentChain != nil && currentChain.DialogContent != nil {
+			for _, m := range currentChain.DialogContent.ChatHistory {
+				if m.Role != "system" {
+					hasUserOrAiMsg = true
+					break
+				}
+			}
+		}
+
+		needSummaryBlock := currentChain != nil && currentChain.NeedsSummary &&
+			(currentChain.BranchColor == GreenNode || hasUserOrAiMsg)
+
 		// Validation: A summary must exist prior to forking, otherwise reject
-		if currentChain == nil || currentChain.DialogAbstract == "" {
+		if currentChain == nil || currentChain.DialogAbstract == "" || needSummaryBlock {
 			mu.Unlock()
 			logPrintf("%s [Fork] Action rejected (412): a summary is required on current node prior to forking\n", tagWarn)
 			w.WriteHeader(http.StatusPreconditionFailed) // 412
@@ -287,6 +300,25 @@ func registerRoutes() {
 			mu.Unlock()
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(map[string]string{"error": "Dialogue session not initialized"})
+			return
+		}
+
+		hasUserOrAiMsg := false
+		if currentChain.DialogContent != nil {
+			for _, m := range currentChain.DialogContent.ChatHistory {
+				if m.Role != "system" {
+					hasUserOrAiMsg = true
+					break
+				}
+			}
+		}
+
+		if currentChain.DialogAbstract == "" || (currentChain.NeedsSummary && hasUserOrAiMsg) {
+			mu.Unlock()
+			w.WriteHeader(http.StatusPreconditionFailed) // 412
+			json.NewEncoder(w).Encode(map[string]string{
+				"error": "Side branch summary has not been generated yet, please generate summary before merging.",
+			})
 			return
 		}
 
@@ -489,6 +521,13 @@ func registerRoutes() {
 	})
 
 	http.HandleFunc("/api/archive-main", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SkipIfEmpty bool `json:"skip_if_empty"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&req)
+		}
+
 		mu.Lock()
 
 		if currentChain == nil {
@@ -505,8 +544,28 @@ func registerRoutes() {
 			return
 		}
 
-		// Validation: a summary must exist prior to archiving
-		if currentChain.DialogAbstract == "" {
+		hasUserOrAiMsg := false
+		if currentChain.DialogContent != nil {
+			for _, m := range currentChain.DialogContent.ChatHistory {
+				if m.Role != "system" {
+					hasUserOrAiMsg = true
+					break
+				}
+			}
+		}
+
+		if req.SkipIfEmpty && !hasUserOrAiMsg && currentChain.DialogAbstract != "" {
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]string{
+				"status":  "success",
+				"message": "Already at an archived empty node, ready to fork",
+			})
+			return
+		}
+
+		// Validation: a summary must exist and be up-to-date prior to archiving
+		if currentChain.DialogAbstract == "" || currentChain.NeedsSummary {
 			mu.Unlock()
 			w.WriteHeader(http.StatusPreconditionFailed) // 412
 			return

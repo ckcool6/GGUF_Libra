@@ -1235,6 +1235,7 @@ async function doForkSide(withSummary, preferredPromptId = null) {
             const archRes = await fetch("/api/archive-main", {
                 method: "POST",
                 headers: getHeaders(),
+                body: JSON.stringify({ skip_if_empty: true }),
             });
 
             if (!archRes.ok) {
