@@ -1289,31 +1289,46 @@ async function doForkSide(withSummary, preferredPromptId = null) {
 }
 
 /**
-    * Unified fork modal dialog (Flexoki Dark Theme):
+    * Unified fork/merge modal dialog (Flexoki Dark Theme):
     * - If needSummaryEdit is true, provides both summary review/editing and persona selection.
     * - If needSummaryEdit is false, provides persona selection only.
     */
-async function showForkModal({ initialSummary = "", needSummaryEdit = false, defaultPromptId = null }) {
-    const res = await fetch("/api/prompts", { headers: getHeaders() });
-    const data = res.ok ? await res.json() : { prompts: [], active: "" };
-    const prompts = data.prompts || [];
+async function showForkModal({
+    initialSummary = "",
+    needSummaryEdit = false,
+    defaultPromptId = null,
+    needPersonaSelect = true,
+    title = "Fork to Side Branch",
+    iconHtml = SIDE_BRANCH_HTML,
+    iconColorClass = "text-emerald-600 dark:text-[#879A39]",
+    confirmText = "Confirm & Fork",
+    confirmBtnClass = "bg-[#66800B] hover:bg-[#526609] dark:bg-[#879A39] dark:text-[#100F0F] dark:hover:bg-[#97AC44]", } = {}) {
 
-    // Priority: explicitly specified default prompt -> backend active -> first available prompt
-    const activeId = defaultPromptId || data.active || (prompts[0]?.id || "");
-
+    let prompts = [];
+    let activeId = defaultPromptId || "";
     let selectedPromptId = activeId;
-    const currentPromptObj = prompts.find(p => p.id === activeId) || prompts[0];
+    let currentPromptObj = null;
+
+    if (needPersonaSelect) {
+        const res = await fetch("/api/prompts", { headers: getHeaders() });
+        const data = res.ok ? await res.json() : { prompts: [], active: "" };
+        prompts = data.prompts || [];
+        // Priority: explicitly specified default prompt -> backend active -> first available prompt
+        activeId = defaultPromptId || data.active || (prompts[0]?.id || "");
+        selectedPromptId = activeId;
+        currentPromptObj = prompts.find(p => p.id === activeId) || prompts[0];
+    }
 
     return new Promise((resolve) => {
         const modal = document.createElement("div");
         modal.className = "fixed inset-0 z-[75] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in";
 
         const summarySectionHtml = needSummaryEdit ? `
-                <div class="flex flex-col gap-1.5">
-                    <label class="text-[11px] font-mono text-[#878580]">Review & Edit Summary:</label>
-                    <textarea id="modal-fork-summary-text" class="w-full h-32 p-3 text-xs rounded-xl border border-gray-200 dark:border-[#282726] bg-gray-50/50 dark:bg-[#100F0F] focus:outline-none focus:ring-1 focus:ring-[#879A39] text-gray-800 dark:text-[#CECDC3] resize-none font-sans leading-relaxed"></textarea>
-                </div>
-            ` : ``;
+                    <div class="flex flex-col gap-1.5">
+                        <label class="text-[11px] font-mono text-[#878580]">Review & Edit Summary:</label>
+                        <textarea id="modal-fork-summary-text" class="w-full h-32 p-3 text-xs rounded-xl border border-gray-200 dark:border-[#282726] bg-gray-50/50 dark:bg-[#100F0F] focus:outline-none focus:ring-1 focus:ring-[#879A39] text-gray-800 dark:text-[#CECDC3] resize-none font-sans leading-relaxed"></textarea>
+                    </div>
+                ` : ``;
 
         const customOptionsHtml = prompts.map(p => {
             const pAvatar = getPromptAvatar(p.id);
@@ -1322,57 +1337,60 @@ async function showForkModal({ initialSummary = "", needSummaryEdit = false, def
                 : `<span class="text-[10px]">✨</span>`;
 
             return `
-                    <div class="custom-option px-3 py-2 text-xs rounded-lg cursor-pointer flex items-center justify-between transition-colors hover:bg-black/5 dark:hover:bg-[#282726] ${p.id === activeId ? 'text-[#879A39] font-medium bg-[#879A39]/10' : 'text-gray-700 dark:text-[#CECDC3]'}" data-value="${p.id}">
-                        <div class="flex items-center gap-2">
-                            <div class="w-5 h-5 rounded-full overflow-hidden shrink-0 flex items-center justify-center bg-gray-200 dark:bg-white/10">
-                                ${pAvatarHtml}
+                        <div class="custom-option px-3 py-2 text-xs rounded-lg cursor-pointer flex items-center justify-between transition-colors hover:bg-black/5 dark:hover:bg-[#282726] ${p.id === activeId ? 'text-[#879A39] font-medium bg-[#879A39]/10' : 'text-gray-700 dark:text-[#CECDC3]'}" data-value="${p.id}">
+                            <div class="flex items-center gap-2">
+                                <div class="w-5 h-5 rounded-full overflow-hidden shrink-0 flex items-center justify-center bg-gray-200 dark:bg-white/10">
+                                    ${pAvatarHtml}
+                                </div>
+                                <span class="fork-prompt-name truncate">${p.name}</span>
                             </div>
-                            <span class="fork-prompt-name truncate">${p.name}</span>
+                            <span class="check-icon text-[11px] ${p.id === activeId ? '' : 'hidden'}">✓</span>
                         </div>
-                        <span class="check-icon text-[11px] ${p.id === activeId ? '' : 'hidden'}">✓</span>
-                    </div>
-                    `;
+                        `;
         }).join("");
 
-        modal.innerHTML = `
-            <div class="bg-white dark:bg-[#1C1B1A] w-full max-w-md p-6 rounded-2xl shadow-2xl mx-4 border border-gray-100 dark:border-[#282726] flex flex-col gap-4 transition-colors font-sans select-none">
-                <div class="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-[#CECDC3]">
-                    <span class="text-emerald-600 dark:text-[#879A39]">${SIDE_BRANCH_HTML}</span>
-                    <span>Fork to Side Branch</span>
-                </div>
-
-                ${summarySectionHtml}
-
-                <div class="flex flex-col gap-1.5 relative">
-                    <label class="text-[11px] font-mono text-gray-500 dark:text-[#878580]">Select Persona for Side Branch:</label>
-                    
-                    <button type="button" id="custom-select-trigger" class="w-full flex items-center justify-between bg-gray-50 dark:bg-[#100F0F] border border-gray-200 dark:border-[#282726] rounded-xl px-3 py-2 text-xs text-gray-800 dark:text-[#CECDC3] focus:outline-none focus:ring-1 focus:ring-[#879A39] cursor-pointer">
-                        <div class="flex items-center gap-2">
-                            <div id="modal-select-avatar-preview" class="w-5 h-5 rounded-full overflow-hidden shrink-0 flex items-center justify-center bg-gray-200 dark:bg-white/10">
-                                ${getPromptAvatar(selectedPromptId) ? `<img src="${getPromptAvatar(selectedPromptId)}" class="w-full h-full object-cover">` : `<span class="text-[10px]">✨</span>`}
+        const personaSectionHtml = needPersonaSelect ? `
+                    <div class="flex flex-col gap-1.5 relative">
+                        <label class="text-[11px] font-mono text-gray-500 dark:text-[#878580]">Select Persona for Side Branch:</label>
+                        
+                        <button type="button" id="custom-select-trigger" class="w-full flex items-center justify-between bg-gray-50 dark:bg-[#100F0F] border border-gray-200 dark:border-[#282726] rounded-xl px-3 py-2 text-xs text-gray-800 dark:text-[#CECDC3] focus:outline-none focus:ring-1 focus:ring-[#879A39] cursor-pointer">
+                            <div class="flex items-center gap-2">
+                                <div id="modal-select-avatar-preview" class="w-5 h-5 rounded-full overflow-hidden shrink-0 flex items-center justify-center bg-gray-200 dark:bg-white/10">
+                                    ${getPromptAvatar(selectedPromptId) ? `<img src="${getPromptAvatar(selectedPromptId)}" class="w-full h-full object-cover">` : `<span class="text-[10px]">✨</span>`}
+                                </div>
+                                <span id="custom-select-label">${currentPromptObj ? currentPromptObj.name : 'Select Persona'}</span>
                             </div>
-                            <span id="custom-select-label">${currentPromptObj ? currentPromptObj.name : 'Select Persona'}</span>
-                        </div>
-                        <svg class="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                        </svg>
-                    </button>
+                            <svg class="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                            </svg>
+                        </button>
 
-                    <div id="custom-select-menu" class="hidden absolute top-full mt-1.5 left-0 w-full bg-white dark:bg-[#1C1B1A] border border-gray-200 dark:border-[#282726] rounded-xl shadow-xl p-1 z-30 flex flex-col gap-0.5 max-h-48 overflow-y-auto animate-fade-in">
-                        ${customOptionsHtml}
+                        <div id="custom-select-menu" class="hidden absolute top-full mt-1.5 left-0 w-full bg-white dark:bg-[#1C1B1A] border border-gray-200 dark:border-[#282726] rounded-xl shadow-xl p-1 z-30 flex flex-col gap-0.5 max-h-48 overflow-y-auto animate-fade-in">
+                            ${customOptionsHtml}
+                        </div>
+                    </div>
+                ` : ``;
+
+        modal.innerHTML = `
+                <div class="bg-white dark:bg-[#1C1B1A] w-full max-w-md p-6 rounded-2xl shadow-2xl mx-4 border border-gray-100 dark:border-[#282726] flex flex-col gap-4 transition-colors font-sans select-none">
+                    <div class="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-[#CECDC3]">
+                        <span class="${iconColorClass}">${iconHtml}</span>
+                        <span>${title}</span>
+                    </div>
+
+                    ${summarySectionHtml}
+                    ${personaSectionHtml}
+
+                    <div class="flex justify-end gap-3 mt-2">
+                        <button class="modal-cancel px-4 py-2 text-xs font-medium rounded-xl hover:bg-gray-100 dark:hover:bg-white/5 text-gray-600 dark:text-[#878580] transition-colors">
+                            Cancel
+                        </button>
+                        <button class="modal-confirm px-4 py-2 text-xs font-medium text-[#FFFCF0] ${confirmBtnClass} active:scale-[0.98] rounded-xl transition-all shadow-xs font-medium">
+                            ${confirmText}
+                        </button>
                     </div>
                 </div>
-
-                <div class="flex justify-end gap-3 mt-2">
-                    <button class="modal-cancel px-4 py-2 text-xs font-medium rounded-xl hover:bg-gray-100 dark:hover:bg-white/5 text-gray-600 dark:text-[#878580] transition-colors">
-                        Cancel
-                    </button>
-                    <button class="modal-confirm px-4 py-2 text-xs font-medium text-[#FFFCF0] bg-[#66800B] hover:bg-[#526609] dark:bg-[#879A39] dark:text-[#100F0F] dark:hover:bg-[#97AC44] active:scale-[0.98] rounded-xl transition-all shadow-xs font-medium">
-                        Confirm & Fork
-                    </button>
-                </div>
-            </div>
-            `;
+                `;
 
         document.body.appendChild(modal);
 
@@ -1382,53 +1400,55 @@ async function showForkModal({ initialSummary = "", needSummaryEdit = false, def
         const triggerBtn = modal.querySelector("#custom-select-trigger");
         const menuEl = modal.querySelector("#custom-select-menu");
         const labelEl = modal.querySelector("#custom-select-label");
-        const arrowEl = triggerBtn.querySelector("svg");
+        const arrowEl = triggerBtn?.querySelector("svg");
 
-        triggerBtn.onclick = (e) => {
-            e.stopPropagation();
-            const isHidden = menuEl.classList.toggle("hidden");
-            arrowEl.style.transform = isHidden ? "" : "rotate(180deg)";
-        };
-
-        modal.querySelectorAll(".custom-option").forEach(opt => {
-            opt.onclick = (e) => {
+        if (needPersonaSelect && triggerBtn && menuEl) {
+            triggerBtn.onclick = (e) => {
                 e.stopPropagation();
-                selectedPromptId = opt.dataset.value;
-
-                const nameEl = opt.querySelector(".fork-prompt-name");
-                if (nameEl && labelEl) {
-                    labelEl.innerText = nameEl.innerText;
-                }
-
-                const modalAvatarEl = modal.querySelector("#modal-select-avatar-preview");
-                const newAv = getPromptAvatar(selectedPromptId);
-                if (modalAvatarEl) {
-                    modalAvatarEl.innerHTML = newAv
-                        ? `<img src="${newAv}" class="w-full h-full object-cover">`
-                        : `<span class="text-[10px]">✨</span>`;
-                }
-
-                modal.querySelectorAll(".custom-option").forEach(item => {
-                    item.classList.remove("text-[#879A39]", "font-medium", "bg-[#879A39]/10");
-                    item.classList.add("text-gray-700", "dark:text-[#CECDC3]");
-                    item.querySelector(".check-icon")?.classList.add("hidden");
-                });
-
-                opt.classList.add("text-[#879A39]", "font-medium", "bg-[#879A39]/10");
-                opt.classList.remove("text-gray-700", "dark:text-[#CECDC3]");
-                opt.querySelector(".check-icon")?.classList.remove("hidden");
-
-                menuEl.classList.add("hidden");
-                arrowEl.style.transform = "";
+                const isHidden = menuEl.classList.toggle("hidden");
+                if (arrowEl) arrowEl.style.transform = isHidden ? "" : "rotate(180deg)";
             };
-        });
 
-        modal.onclick = (e) => {
-            if (!triggerBtn.contains(e.target) && !menuEl.contains(e.target)) {
-                menuEl.classList.add("hidden");
-                arrowEl.style.transform = "";
-            }
-        };
+            modal.querySelectorAll(".custom-option").forEach(opt => {
+                opt.onclick = (e) => {
+                    e.stopPropagation();
+                    selectedPromptId = opt.dataset.value;
+
+                    const nameEl = opt.querySelector(".fork-prompt-name");
+                    if (nameEl && labelEl) {
+                        labelEl.innerText = nameEl.innerText;
+                    }
+
+                    const modalAvatarEl = modal.querySelector("#modal-select-avatar-preview");
+                    const newAv = getPromptAvatar(selectedPromptId);
+                    if (modalAvatarEl) {
+                        modalAvatarEl.innerHTML = newAv
+                            ? `<img src="${newAv}" class="w-full h-full object-cover">`
+                            : `<span class="text-[10px]">✨</span>`;
+                    }
+
+                    modal.querySelectorAll(".custom-option").forEach(item => {
+                        item.classList.remove("text-[#879A39]", "font-medium", "bg-[#879A39]/10");
+                        item.classList.add("text-gray-700", "dark:text-[#CECDC3]");
+                        item.querySelector(".check-icon")?.classList.add("hidden");
+                    });
+
+                    opt.classList.add("text-[#879A39]", "font-medium", "bg-[#879A39]/10");
+                    opt.classList.remove("text-gray-700", "dark:text-[#CECDC3]");
+                    opt.querySelector(".check-icon")?.classList.remove("hidden");
+
+                    menuEl.classList.add("hidden");
+                    if (arrowEl) arrowEl.style.transform = "";
+                };
+            });
+
+            modal.onclick = (e) => {
+                if (!triggerBtn.contains(e.target) && !menuEl.contains(e.target)) {
+                    menuEl.classList.add("hidden");
+                    if (arrowEl) arrowEl.style.transform = "";
+                }
+            };
+        }
 
         const cleanup = () => modal.remove();
 
@@ -1439,6 +1459,10 @@ async function showForkModal({ initialSummary = "", needSummaryEdit = false, def
 
         modal.querySelector(".modal-confirm").onclick = () => {
             const finalSummary = summaryTextarea ? summaryTextarea.value.trim() : null;
+            if (needSummaryEdit && !finalSummary) {
+                alert("Summary cannot be empty.");
+                return;
+            }
             cleanup();
             resolve({ finalSummary, finalPromptId: selectedPromptId });
         };
@@ -1912,9 +1936,9 @@ async function handleMergeAction(btn) {
             headers: getHeaders(),
         });
 
-        // If 412 (Precondition Failed), summary is missing; trigger summary first
+        // If 412 (Precondition Failed), summary is missing; generate summary and interrupt for user review
         if (res.status === 412) {
-            btn.innerHTML = `<span class="text-amber-500 animate-pulse">${SUMMARY_HTML}</span> Summarizing first...`;
+            btn.innerHTML = `<span class="text-amber-500 animate-pulse">${SUMMARY_HTML}</span> Summarizing...`;
 
             const sumRes = await fetch("/api/generate-abstract", {
                 method: "POST",
@@ -1925,10 +1949,47 @@ async function handleMergeAction(btn) {
                 }),
             });
 
-            if (!sumRes.ok)
+            if (!sumRes.ok) {
                 throw new Error("Automatic summary generation failed. Please click Summary manually.");
+            }
 
-            // Retry merge after summary succeeds
+            const sumData = await sumRes.json();
+            const generatedAbstract = (sumData.abstract || sumData.DialogAbstract || "").trim();
+
+            const modalResult = await showForkModal({
+                initialSummary: generatedAbstract,
+                needSummaryEdit: true,
+                needPersonaSelect: false,
+                title: "Confirm Summary Before Merge",
+                iconHtml: MERGE_ICON_HTML,
+                iconColorClass: "text-purple-600 dark:text-[#CE5D97]",
+                confirmText: "Confirm & Merge",
+                confirmBtnClass: "bg-purple-600 hover:bg-purple-700 dark:bg-[#8E4399] dark:hover:bg-[#A04EAD]",
+            });
+
+            if (!modalResult) {
+                btn.innerHTML = originalContent;
+                btn.disabled = false;
+                await loadHistory();
+                setTimeout(() => {
+                    chatBox.scrollTop = chatBox.scrollHeight;
+                }, 50);
+                return;
+            }
+
+            if (modalResult.finalSummary !== generatedAbstract) {
+                const editRes = await fetch("/api/edit-abstract", {
+                    method: "POST",
+                    headers: getHeaders(),
+                    body: JSON.stringify({ abstract: modalResult.finalSummary }),
+                });
+                if (!editRes.ok) {
+                    throw new Error("Failed to save edited summary.");
+                }
+            }
+
+            btn.innerHTML = `<span class="text-purple-500 animate-spin">${LOADING_HTML}</span> Merging...`;
+
             res = await fetch("/api/merge", {
                 method: "POST",
                 headers: getHeaders(),
