@@ -2214,7 +2214,7 @@ function clearImage() {
     imageInput.value = "";
 }
 
-// Download/Export chat (supports inline side-branch detours & merged archives)
+// Download/Export chat (supports inline side-branch detours, discarded branches & merged archives)
 async function downloadChat() {
     try {
         const res = await fetch("/api/history", { headers: getHeaders() });
@@ -2237,18 +2237,41 @@ async function downloadChat() {
 
         const formatMessage = (m, defaultBranch) => {
             const branch = m.branch || defaultBranch;
-            const branchLabel = isSideBranch(branch) ? "Side Branch" : "Main Branch";
+            let branchLabel = isSideBranch(branch) ? "Side Branch" : "Main Branch";
+            if (m.discarded) {
+                branchLabel += " (Discarded)";
+            }
+
             const roleLabel = m.role === "user" ? `[User [${branchLabel}]]` : `[AI [${branchLabel}]]`;
 
             let text = `${roleLabel}\n${(m.content || "").trim()}\n\n`;
 
             if (m.abstract && m.abstract.trim() !== "") {
-                text += `[Summary]\n${m.abstract.trim()}\n\n`;
+                const summaryLabel = m.discarded ? "[Summary (Discarded)]" : "[Summary]";
+                text += `${summaryLabel}\n${m.abstract.trim()}\n\n`;
             }
             return text;
         };
 
+        let inDiscardedBlock = false;
+        let discardedBlockCount = 0;
+        let discardedBlockTitle = "Discarded Side Branch";
+
         data.forEach((m, index) => {
+            const isDiscarded = Boolean(m.discarded);
+
+            if (isDiscarded && !inDiscardedBlock) {
+                discardedBlockCount++;
+                discardedBlockTitle = isSideBranch(m.branch || currentBranch)
+                    ? "Discarded Side Branch"
+                    : "Discarded Branch";
+                content += `>>> [${discardedBlockTitle} #${discardedBlockCount}] <<<\n\n`;
+                inDiscardedBlock = true;
+            } else if (!isDiscarded && inDiscardedBlock) {
+                content += `>>> [End of ${discardedBlockTitle} #${discardedBlockCount}] <<<\n\n`;
+                inDiscardedBlock = false;
+            }
+
             content += formatMessage(m, currentBranch);
 
             if (m.archives && Array.isArray(m.archives) && m.archives.length > 0) {
@@ -2264,6 +2287,10 @@ async function downloadChat() {
 
             content += "--------------------------------------------------\n\n";
         });
+
+        if (inDiscardedBlock) {
+            content += `>>> [End of ${discardedBlockTitle} #${discardedBlockCount}] <<<\n\n`;
+        }
 
         const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
         const url = URL.createObjectURL(blob);
