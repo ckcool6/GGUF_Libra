@@ -215,7 +215,8 @@ def collect_valid_children(node: Optional[ChatChain], parent_text: str) -> List[
         clean_descendants = []
         for arch in (node.history_archives or []):
             clean_descendants.extend(collect_valid_children(arch, parent_text))
-            
+
+        # Collect side & main branches after finishing archived branches loop
         clean_descendants.extend(collect_valid_children(node.DialogSide, parent_text))
         clean_descendants.extend(collect_valid_children(node.DialogMain, parent_text))
         return clean_descendants
@@ -261,6 +262,7 @@ def extract_by_stack(root_node: ChatChain, start_global_id: int = 0) -> Tuple[Li
         if current_node.history_archives:
             raw_branches.extend(current_node.history_archives)
 
+        # Append side & main branches outside the archives check
         raw_branches.append(current_node.DialogSide)
         raw_branches.append(current_node.DialogMain)
 
