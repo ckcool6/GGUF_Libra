@@ -801,16 +801,21 @@ body.has-wallpaper .notebook-bar .merge-btn:hover {
     border-color: rgba(192, 132, 252, 0.25);
 }
 
-body.has-wallpaper .notebook-bar .archive-btn:hover {
+body.has-wallpaper .notebook-bar .archive-btn:not(:disabled):hover {
     color: #2563eb;
     background-color: rgba(219, 234, 254, 0.85);
     border-color: rgba(59, 130, 246, 0.3);
 }
 
-.dark-mode-active.has-wallpaper .notebook-bar .archive-btn:hover {
+.dark-mode-active.has-wallpaper .notebook-bar .archive-btn:not(:disabled):hover {
     color: #60a5fa;
     background-color: rgba(30, 58, 138, 0.35);
     border-color: rgba(96, 165, 250, 0.25);
+}
+
+body.has-wallpaper .notebook-bar .archive-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 body.has-wallpaper .notebook-bar .rollback-btn:hover {

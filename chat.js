@@ -594,6 +594,8 @@ async function loadHistory() {
         const res = await fetch("/api/history", { headers: getHeaders() });
 
         const currentBranch = res.headers.get("X-Current-Branch") || "main";
+        const isNodeCompressed = res.headers.get("X-Node-Compressed") === "true";
+
         if (currentBranch) {
             updateBranchIndicator(currentBranch);
         }
@@ -719,7 +721,7 @@ async function loadHistory() {
             });
 
             if (lastAiWrapperCol) {
-                const notebookBar = createNotebookBar();
+                const notebookBar = createNotebookBar({ compressed: isNodeCompressed });
                 lastAiWrapperCol.appendChild(notebookBar);
             }
 
@@ -1138,7 +1140,7 @@ function finalizeAiBubble(ctx) {
     document.querySelectorAll(".notebook-bar").forEach((bar) => bar.remove());
 
     // Append Notebook floating control bar at the bottom
-    const notebookBar = createNotebookBar();
+    const notebookBar = createNotebookBar({ compressed: false });
     ctx.aiBubbleDiv.parentElement.appendChild(notebookBar);
 }
 
@@ -1444,7 +1446,16 @@ async function showForkModal({ initialSummary = "", needSummaryEdit = false, def
 }
 
 // ========================== create bar ==================================
-function createNotebookBar() {
+function setArchiveBtnCompressed(btn) {
+    if (!btn) return;
+    btn.disabled = true;
+    btn.title = "Already compressed. Send a new message to continue.";
+    btn.className =
+        "archive-btn flex items-center gap-1 px-2 py-1 rounded-lg bg-gray-100/80 dark:bg-[#1C1B1A]/60 border border-gray-200/60 dark:border-[#282726]/60 text-gray-400 dark:text-[#6F6E69] cursor-not-allowed opacity-70 transition-all";
+    btn.innerHTML = `<span>✓</span><span>Compressed</span>`;
+}
+
+function createNotebookBar({ compressed = false } = {}) {
     const notebookBar = document.createElement("div");
 
     notebookBar.className =
@@ -1514,7 +1525,13 @@ function createNotebookBar() {
     // Compress event (Main -> /api/archive-main, Side -> /api/fork-side)
     const archiveBtn = notebookBar.querySelector(".archive-btn");
 
+    if (compressed) {
+        setArchiveBtnCompressed(archiveBtn);
+    }
+
     archiveBtn.addEventListener("click", async () => {
+        if (archiveBtn.disabled) return;
+
         const inSideBranch = SideTracker.isSide();
         const originalContent = archiveBtn.innerHTML;
 
@@ -1538,14 +1555,15 @@ function createNotebookBar() {
 
             // If no summary exists, prompt to generate summary first
             if (res.status === 412) {
-                alert("Please click Summary to generate a summary before compressing.");
+                const errData = await res.json().catch(() => ({}));
+                alert(errData.error || "Please click Summary to generate a summary before compressing.");
                 archiveBtn.innerHTML = originalContent;
                 archiveBtn.disabled = false;
                 return;
             }
 
             if (res.ok) {
-                archiveBtn.innerHTML = `<span class="text-blue-500">✓</span> Done`;
+                setArchiveBtnCompressed(archiveBtn);
 
                 setTimeout(() => {
                     loadHistory().then(() => {

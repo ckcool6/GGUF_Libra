@@ -354,9 +354,6 @@ func rollbackHistory(chain *chatChain) {
 }
 
 func apiHistoryHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	mu.Lock()
-	defer mu.Unlock()
 
 	w.Header().Set("X-Current-Branch", getCurrentBranchName(currentChain))
 	currentPromptID := config.Active
@@ -364,7 +361,22 @@ func apiHistoryHandler(w http.ResponseWriter, r *http.Request) {
 		currentPromptID = currentChain.PromptID
 	}
 	w.Header().Set("X-Current-Prompt", currentPromptID)
-	w.Header().Set("Access-Control-Expose-Headers", "X-Current-Branch, X-Current-Prompt")
+
+	hasActiveTurns := false
+	if currentChain != nil && currentChain.DialogContent != nil {
+		for _, m := range currentChain.DialogContent.ChatHistory {
+			if m.Role != "system" {
+				hasActiveTurns = true
+				break
+			}
+		}
+	}
+	nodeCompressed := "false"
+	if currentChain != nil && !hasActiveTurns {
+		nodeCompressed = "true"
+	}
+	w.Header().Set("X-Node-Compressed", nodeCompressed)
+	w.Header().Set("Access-Control-Expose-Headers", "X-Current-Branch, X-Current-Prompt, X-Node-Compressed")
 
 	if rootChain == nil {
 		json.NewEncoder(w).Encode([]Message{})

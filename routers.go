@@ -564,10 +564,25 @@ func registerRoutes() {
 			return
 		}
 
+		// Validation: no new dialogue yet on current node (already compressed)
+		if !hasUserOrAiMsg {
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusPreconditionFailed) // 412
+			json.NewEncoder(w).Encode(map[string]string{
+				"error": "Nothing to compress: the current node has already been compressed and has no new dialogue.",
+			})
+			return
+		}
+
 		// Validation: a summary must exist and be up-to-date prior to archiving
 		if currentChain.DialogAbstract == "" || currentChain.NeedsSummary {
 			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusPreconditionFailed) // 412
+			json.NewEncoder(w).Encode(map[string]string{
+				"error": "Please click Summary to generate a summary before compressing.",
+			})
 			return
 		}
 
