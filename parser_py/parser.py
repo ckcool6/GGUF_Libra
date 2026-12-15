@@ -56,6 +56,7 @@ class ChatChain(msgspec.Struct, omit_defaults=True, kw_only=True):
     DialogAbstract: str = ""
     DialogMain: Optional['ChatChain'] = None
     DialogSide: Optional['ChatChain'] = None
+    history_archives: Optional[List['ChatChain']] = None
 
 class Entry(msgspec.Struct):
     start_id: int
@@ -212,6 +213,9 @@ def collect_valid_children(node: Optional[ChatChain], parent_text: str) -> List[
     # Check for near-duplicate or meaningless content (low entropy / high symbol noise)
     if is_relative_duplicate(parent_text, child_text, threshold=0.95) or is_meaningless_content(child_text):
         clean_descendants = []
+        for arch in (node.history_archives or []):
+            clean_descendants.extend(collect_valid_children(arch, parent_text))
+            
         clean_descendants.extend(collect_valid_children(node.DialogSide, parent_text))
         clean_descendants.extend(collect_valid_children(node.DialogMain, parent_text))
         return clean_descendants
@@ -237,7 +241,7 @@ def extract_by_stack(root_node: ChatChain, start_global_id: int = 0) -> Tuple[Li
         return [], 0
 
     # Anchor to the first penetrated legitimate root
-    real_root = valid_roots[0]
+    real_root = valid_roots[0] if len(valid_roots) == 1 else root_node
 
     entries: List[Entry] = []
     global_id = start_global_id
@@ -253,8 +257,15 @@ def extract_by_stack(root_node: ChatChain, start_global_id: int = 0) -> Tuple[Li
         parent_abstract = current_node.DialogAbstract or ""
         
         # Pre-stack sanitization: gather only clean descendants across branches
+        raw_branches: List[Optional[ChatChain]] = []
+        if current_node.history_archives:
+            raw_branches.extend(current_node.history_archives)
+
+        raw_branches.append(current_node.DialogSide)
+        raw_branches.append(current_node.DialogMain)
+
         valid_children: List[ChatChain] = []
-        for raw_branch in (current_node.DialogSide, current_node.DialogMain):
+        for raw_branch in raw_branches:
             valid_children.extend(collect_valid_children(raw_branch, parent_abstract))
 
         # Graph construction: iterate over verified nodes
