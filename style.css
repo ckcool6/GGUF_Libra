@@ -1127,3 +1127,29 @@ body.has-wallpaper #chat-box .message-row.is-discarded .ai-bubble * {
     text-decoration-color: #a8a29e !important;
     text-decoration-thickness: 2px !important;
 }
+
+/* ========================================================================== */
+/* MERGED CONTEXT CARD (PURPLE THEME)                                         */
+/* ========================================================================== */
+
+#chat-box .ai-bubble.merge-context-card {
+    border-color: rgba(168, 85, 247, 0.45) !important;
+    background-color: rgba(243, 232, 255, 0.45);
+}
+
+.dark-mode-active #chat-box .ai-bubble.merge-context-card {
+    border-color: rgba(206, 93, 151, 0.4) !important;
+    background-color: rgba(142, 67, 153, 0.12);
+}
+
+body.has-wallpaper #chat-box .ai-bubble.merge-context-card {
+    background-color: rgba(243, 232, 255, 0.72) !important;
+    backdrop-filter: blur(24px) saturate(125%);
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    border-color: rgba(168, 85, 247, 0.4) !important;
+}
+
+.dark-mode-active.has-wallpaper #chat-box .ai-bubble.merge-context-card {
+    background-color: rgba(34, 21, 38, 0.68) !important;
+    border-color: rgba(206, 93, 151, 0.35) !important;
+}

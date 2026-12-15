@@ -668,14 +668,37 @@ async function loadHistory() {
                     }
                 } else {
                     const aiAvatarHtml = getAiAvatarHtml(m.prompt_id || currentPrompt);
+                    const isMergeContext = typeof m.content === "string" && m.content.startsWith("[Context]");
+
+                    let bubbleInnerHtml = content;
+                    let extraCardClass = "";
+
+                    if (isMergeContext) {
+                        extraCardClass = "merge-context-card";
+                        // card split
+                        const parts = m.content.split("\n\n");
+                        const intro = parts[0].replace("[Context]", "").trim();
+                        const summaryBody = parts.slice(1).join("\n\n").trim();
+
+                        bubbleInnerHtml = `
+                            <div class="flex items-center gap-1.5 text-xs font-mono font-medium text-purple-700 dark:text-[#CE5D97] mb-2 pb-1.5 border-b border-purple-200/70 dark:border-[#CE5D97]/30">
+                                <span>${MERGE_ICON_HTML}</span>
+                                <span>Merged Side Branch Context</span>
+                            </div>
+                            ${intro ? `<div class="text-xs text-purple-900/70 dark:text-[#CECDC3]/70 italic mb-2 leading-relaxed">${formatUserText(intro)}</div>` : ''}
+                            <div class="markdown-body leading-relaxed">
+                                ${safeMarkdownParse(summaryBody || m.content)}
+                            </div>
+                        `;
+                    }
 
                     const wrapper = document.createElement("div");
                     wrapper.className = `message-row flex justify-start items-start gap-3 mb-8 ${isDiscarded ? 'is-discarded' : ''}`;
                     wrapper.innerHTML = `
                          ${aiAvatarHtml}
                         <div class="flex flex-col max-w-[90%] w-full">
-                            <div class="ai-bubble p-4 rounded-2xl markdown-body">
-                                ${content}
+                            <div class="ai-bubble p-4 rounded-2xl markdown-body ${extraCardClass}">
+                                ${bubbleInnerHtml}
                             </div>
                         </div>`;
 
