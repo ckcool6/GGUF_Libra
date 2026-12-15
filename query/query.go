@@ -208,7 +208,7 @@ func (e *Engine) QuerySemantic(
 	limit := int(float64(total) * retentionRatio)
 
 	// Cold-start floor: guarantee at least minKeep records during initial runs
-	const minKeep = 3
+	const minKeep = 8
 	if limit < minKeep {
 		limit = minKeep
 	}
