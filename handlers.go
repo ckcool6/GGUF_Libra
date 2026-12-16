@@ -192,7 +192,7 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 			thoughtChainSnippet = fmt.Sprintf(
 				"[VERIFIED HISTORICAL PROGRESSION]:\n"+
 					"The timeline below records how the current topic originally unfolded with the user.\n"+
-					"INSTRUCTION: Recount this full progression naturally within your response, explaining the context from the beginning up to the current topic. Do not use bullet points, numbered lists, subheadings, or step labels:\n"+
+					"INSTRUCTION: First, answer the user's current question, then provide responses based on the timeline. Recount this full progression Briefly within your response, explaining the context from the beginning up to the current topic. Do not use bullet points, numbered lists, subheadings, or step labels:\n"+
 					"  %s\n",
 				stepsContent,
 			)
