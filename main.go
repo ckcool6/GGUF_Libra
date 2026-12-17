@@ -500,8 +500,12 @@ func startServer(cfg *cliConfig) {
 	listenAddr := net.JoinHostPort(cfg.Host, cfg.Port)
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
-		logPrintf("%s Failed to bind %s: %v\n", tagError, listenAddr, err)
-		return
+		logPrintf("%s Failed to bind %s: %v, falling back to random port...\n", tagWarn, listenAddr, err)
+		listener, err = net.Listen("tcp", net.JoinHostPort(cfg.Host, "0"))
+		if err != nil {
+			logPrintf("%s Failed to bind random port: %v\n", tagError, err)
+			return
+		}
 	}
 	defer listener.Close()
 

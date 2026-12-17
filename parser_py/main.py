@@ -389,7 +389,7 @@ class AppTUI(cmd.Cmd):
         # 4. Sort descending by logic_t and write back
         # ----------------------------------------------------
         all_records = list(records_map.values())
-        all_records.sort(key=lambda r: r.logic_t, reverse=True)
+        all_records.sort(key=lambda r: (r.logic_t, r.date.timestamp(), r.uuid), reverse=True)
 
         try:
             with open(bin_path, "wb") as f:

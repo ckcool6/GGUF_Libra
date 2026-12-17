@@ -159,8 +159,8 @@ def parse_json(source_file: Optional[Path] = None):
     # Append the current new record
     all_records.append(final_record)
 
-    # Sort by logic_t descending (reverse=True)
-    all_records.sort(key=lambda r: r.logic_t, reverse=True)
+    # Sort by logic_t descending, then newest date (and uuid) descending
+    all_records.sort(key=lambda r: (r.logic_t, r.date.timestamp(), r.uuid), reverse=True)
 
     # Overwrite all sorted records back to file in 'wb' mode
     with open(target_msgpack, "wb") as f:
