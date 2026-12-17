@@ -2323,7 +2323,8 @@ async function newChat() {
         sendBtn.innerHTML = SEND_ICON_HTML;
 
         try {
-            await fetch("/api/new-chat", { headers: getHeaders() });
+            const customUrl = localStorage.getItem("custom_api_url") || "";
+            await fetch(`/api/new-chat?custom_url=${encodeURIComponent(customUrl)}`, { headers: getHeaders() });
             updateBranchIndicator("main");
             chatBox.innerHTML = `
                 <div class="message-row flex justify-start items-start gap-3 mb-8">
