@@ -92,20 +92,47 @@ jobs:
           name: linux-package
           path: gguf-libra-${{ github.ref_name }}-linux-amd64.tar.gz
 
- # ================= Release =================
+# ================= Release =================
   publish-release:
     needs: [build-windows, build-linux]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - name: Download all artifacts
         uses: actions/download-artifact@v8
         with:
-          path: release-zips   
+          path: release-zips
           merge-multiple: true
+
+      - name: Generate release notes
+        run: |
+          CURRENT_TAG="${{ github.ref_name }}"
+          PREV_TAG=$(git describe --tags --abbrev=0 "${CURRENT_TAG}^" 2>/dev/null || true)
+
+          {
+            if [ -n "$PREV_TAG" ]; then
+              echo "### Changes (${PREV_TAG} → ${CURRENT_TAG})"
+              echo ""
+              git log "${PREV_TAG}..${CURRENT_TAG}" --pretty=format:'- `%h` %s'
+              echo ""
+              echo ""
+              echo "**Full Changelog:** https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${CURRENT_TAG}"
+            else
+              echo "### Changes (${CURRENT_TAG})"
+              echo ""
+              git log "${CURRENT_TAG}" --pretty=format:'- `%h` %s'
+            fi
+            echo ""
+          } > RELEASE_NOTES.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md
           files: release-zips/*
+          
