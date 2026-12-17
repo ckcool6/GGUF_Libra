@@ -2370,6 +2370,28 @@ const resetUserBtn = document.getElementById("reset-user-avatar");
 
 let tempUserAvatar = null;
 
+function normalizeApiEndpoint(rawUrl, leafPath) {
+    let url = (rawUrl || "").trim();
+    if (!url) return "";
+
+    if (url.startsWith(":")) {
+        url = "http://127.0.0.1" + url;
+    } else if (!/^https?:\/\//i.test(url)) {
+        url = "http://" + url;
+    }
+
+    url = url.replace(/\/+$/, "");
+
+    if (url.toLowerCase().endsWith(leafPath.toLowerCase())) {
+        return url;
+    }
+    if (url.toLowerCase().endsWith("/v1")) {
+        return `${url}${leafPath}`;
+    }
+    return `${url}/v1${leafPath}`;
+}
+
+
 function refreshAvatarPreviews() {
     const curUser = tempUserAvatar !== null ? tempUserAvatar : (localStorage.getItem("custom_user_avatar") || "");
     const defaultUserSvg = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' fill='%23666' viewBox='0 0 24 24'><path d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/></svg>";
@@ -2379,9 +2401,9 @@ function refreshAvatarPreviews() {
 document.getElementById("settings-btn").addEventListener("click", () => {
     loadSearchSettings();
 
-    customUrlInput.value = localStorage.getItem("custom_api_url") || "";
+    customUrlInput.value = (localStorage.getItem("custom_api_url") || "").replace(/\/v1\/chat\/completions$/i, "");
     if (customEmbeddingUrlInput) {
-        customEmbeddingUrlInput.value = localStorage.getItem("custom_embedding_url") || "";
+        customEmbeddingUrlInput.value = (localStorage.getItem("custom_embedding_url") || "").replace(/\/v1\/embeddings$/i, "");
     }
     customKeyInput.value = localStorage.getItem("custom_api_key") || "";
 
@@ -2410,10 +2432,17 @@ resetUserBtn.onclick = () => {
 document.getElementById("save-settings").addEventListener("click", () => {
     saveSearchSettings();
 
-    localStorage.setItem("custom_api_url", customUrlInput.value.trim());
+    localStorage.setItem(
+        "custom_api_url",
+        normalizeApiEndpoint(customUrlInput.value, "/chat/completions")
+    );
     if (customEmbeddingUrlInput) {
-        localStorage.setItem("custom_embedding_url", customEmbeddingUrlInput.value.trim());
+        localStorage.setItem(
+            "custom_embedding_url",
+            normalizeApiEndpoint(customEmbeddingUrlInput.value, "/embeddings")
+        );
     }
+
     localStorage.setItem("custom_api_key", customKeyInput.value.trim());
 
     if (tempUserAvatar !== null) {
