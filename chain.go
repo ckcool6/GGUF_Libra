@@ -39,6 +39,7 @@ type chatChain struct {
 	PromptID           string `json:"prompt_id"`
 	IsDiscarded        bool   `json:"is_discarded,omitempty"`
 	NeedsSummary       bool   `json:"needs_summary,omitempty"`
+	ThoughtChainTTL    int    `json:"thought_chain_ttl,omitempty"`
 }
 
 // init
@@ -60,6 +61,7 @@ func (chain *chatChain) initChatChain() {
 	chain.BranchColor = YellowNode
 	chain.IsForkedNode = false
 	chain.NeedsSummary = true
+	chain.ThoughtChainTTL = 0
 }
 
 // NewChatChain creates and returns an initialized chatChain node pointer

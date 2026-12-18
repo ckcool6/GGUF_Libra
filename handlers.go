@@ -137,17 +137,25 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 
 		if qErr != nil {
 			// ==========================================
-			// Case 1: No new tree matched, check if current branch has anchored memory
+			// Case 1: Missed new tree -> Evaluate TTL retention protection
 			// ==========================================
-			if localChain.ActiveThoughtChain != "" {
-				// Current query didn't match a new tree; invalidate/clear previous thought chain to avoid stale context pollution
+			if localChain.ActiveThoughtChain != "" && localChain.ThoughtChainTTL > 0 {
+				// Follow-up query: decrement TTL counter by 1 and retain active memory
+				localChain.ThoughtChainTTL--
+				thoughtChainSnippet = localChain.ActiveThoughtChain
+				logPrintf("%s [Chain of Thought] Semantic query missed, inheriting previous ActiveThoughtChain (remaining TTL: %d)\n",
+					tagInfo, localChain.ThoughtChainTTL)
+			} else {
+				// TTL exhausted or no active chain; fully purge context to prevent stale memory leakage
 				thoughtChainSnippet = ""
 				localChain.ActiveThoughtChain = ""
+				localChain.ThoughtChainTTL = 0
+				logPrintf("%s [Chain of Thought] %v; thought chain expired, retaining natural context\n", tagInfo, qErr)
 			}
-			logPrintf("%s [Chain of Thought] %v; retaining natural context\n", tagInfo, qErr)
+
 		} else {
 			// ==========================================
-			// Case 2: New tree matched! Log details and anchor to current branch
+			// Case 2: New tree matched! Activate and reset TTL to 3
 			// ==========================================
 			logPrintf("========= %s Matched & Anchored New Thought Tree (data.bin) ========\n", tagMatch)
 			logPrintf("%s Matched chain activated (LogicT: \033[1;35m%.4f\033[0m)\n", tagOK, qRes.Record.LogicT)
@@ -156,10 +164,12 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 			logPrintf("  - Matched Keyword   : [%s]\n", qRes.Record.Keyword)
 			logPrintf("  - Derivation Chain  : %v (%d reasoning steps)\n", qRes.NodePath, len(qRes.EdgePath))
 
-			// Assemble chain-of-thought prompt snippet
-			const maxStepLen = 60
+			// Assemble chain-of-thought prompt snippet (Prompt retains 100% full text, logs remain truncated)
+			const maxLogLen = 60
 
 			var rawNodes []string
+			var logSnippets []string
+
 			for i, step := range qRes.EdgePath {
 				pText := strings.TrimSpace(step.ParentText)
 				cText := strings.TrimSpace(step.ChildText)
@@ -171,36 +181,52 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 				}
 
 				if len(rawNodes) == 0 {
-					rawNodes = append(rawNodes, strings.ReplaceAll(pText, "\n", " "))
+					cleanP := strings.ReplaceAll(pText, "\n", " ")
+					rawNodes = append(rawNodes, cleanP)
 				}
-				rawNodes = append(rawNodes, strings.ReplaceAll(cText, "\n", " "))
+				cleanC := strings.ReplaceAll(cText, "\n", " ")
+				rawNodes = append(rawNodes, cleanC)
 			}
 
-			var nodeSnippets []string
+			// Build two separate representations:
+			// 1. fullSnippets -> Full, unadulterated text dispatched to the LLM prompt
+			// 2. logSnippets  -> Truncated text solely for clean terminal log visibility
+			var fullSnippets []string
 			for idx, text := range rawNodes {
-				t := truncateRunes(text, maxStepLen)
-				if len([]rune(text)) > maxStepLen && !strings.HasSuffix(t, "...") {
+				// Full representation for prompt
+				fullSnippets = append(fullSnippets, fmt.Sprintf("%d. [%s]", idx+1, text))
+
+				// Truncated representation for logs
+				t := truncateRunes(text, maxLogLen)
+				if len([]rune(text)) > maxLogLen && !strings.HasSuffix(t, "...") {
 					t += "..."
 				}
-				nodeSnippets = append(nodeSnippets, fmt.Sprintf("%d. [%s]", idx+1, t))
+				logSnippets = append(logSnippets, fmt.Sprintf("%d. [%s]", idx+1, t))
 			}
 
-			stepsContent := strings.Join(nodeSnippets, " -> ")
+			fullStepsContent := strings.Join(fullSnippets, " -> ")
+			logStepsContent := strings.Join(logSnippets, " -> ")
 
-			logPrintf("%s Pure reasoning steps:\n  %s\n", tagInfo, stepsContent)
+			// Keep terminal logs clean and compact
+			logPrintf("%s Pure reasoning steps:\n  %s\n", tagInfo, logStepsContent)
 
+			// Inject 100% complete text into the LLM prompt
 			thoughtChainSnippet = fmt.Sprintf(
 				"[VERIFIED HISTORICAL PROGRESSION]:\n"+
-					"The timeline below records how the current topic originally unfolded with the user.\n"+
-					"INSTRUCTION: First, answer the user's current question, then provide responses based on the timeline. Recount this full progression Briefly within your response, explaining the context from the beginning up to the current topic. Do not use bullet points, numbered lists, subheadings, or step labels:\n"+
+					"The timeline below records the actual derivation steps and discussion context behind the current topic.\n"+
+					"INSTRUCTION:\n"+
+					"1. If the user asks about the background, derivation, reasons, or how the conclusion was reached (e.g., 'how did we arrive at this', 'why'), naturally trace and explain the progression step-by-step based on the timeline above (from early topics to current conclusions).\n"+
+					"2. For general questions, answer directly and use the timeline only as silent context; do NOT unprompted recount or list the steps.\n"+
+					"3. Speak naturally and conversationally without bullet points, numbered lists, or step labels.\n"+
 					"  %s\n",
-				stepsContent,
+				fullStepsContent,
 			)
 
-			// Core action: persist assembled thought chain to current branch for multi-turn conversations
+			// Persist assembled thought chain to current branch and allocate 3 retention turns
 			localChain.ActiveThoughtChain = thoughtChainSnippet
+			localChain.ThoughtChainTTL = 3
 
-			// Log the first and last steps as a preview
+			// Log the first and last steps as a concise preview
 			if len(qRes.EdgePath) > 0 {
 				firstStep := qRes.EdgePath[0]
 				lastStep := qRes.EdgePath[len(qRes.EdgePath)-1]

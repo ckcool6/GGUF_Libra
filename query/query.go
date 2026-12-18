@@ -223,8 +223,8 @@ func (e *Engine) QuerySemantic(
 	logDebug("[DEBUG QuerySemantic] total: %d, topK: %d, calculated limit: %d\n", total, topK, limit)
 
 	// Semantic similarity acceptance thresholds
-	const stage1Threshold float32 = 0.70 // Stricter threshold for macroscopic topic match
-	const stage2Threshold float32 = 0.67 // Tolerant threshold for microscopic step match
+	const stage1Threshold float32 = 0.80 // Stricter threshold for macroscopic topic match
+	const stage2Threshold float32 = 0.76 // Tolerant threshold for microscopic step match
 
 	// =========================================================================
 	// Stage 1: Fast Path - Macroscopic semantic matching on terminal summaries
