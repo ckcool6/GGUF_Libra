@@ -966,8 +966,19 @@ const streamChunkHandlers = {
             ctx.hasOfficialUsage = true;
         }
     },
+    error: (json) => {
+        const msg =
+            json.error?.message ||
+            (typeof json.error === "string" ? json.error : JSON.stringify(json.error));
+        throw new Error(msg || "llama.cpp stream returned an error");
+    },
     choices: (json, ctx) => {
-        const content = json.choices?.[0]?.delta?.content || "";
+        const choice = json.choices?.[0];
+        if (choice?.finish_reason) {
+            ctx.finishReason = choice.finish_reason;
+        }
+
+        const content = choice?.delta?.content || "";
         if (!content) return;
 
         if (!ctx.startTime) ctx.startTime = Date.now();
@@ -1021,6 +1032,8 @@ async function handleStreamResponse(response) {
         currentBubbleId: "",
         hasOfficialUsage: false,
         isRenderPending: false,
+        finishReason: null,
+        receivedDone: false,
     };
 
     // Check and auto-close unclosed Markdown code blocks (```)
@@ -1078,6 +1091,24 @@ async function handleStreamResponse(response) {
         }
     }, 16);
 
+    const processSSELine = (line) => {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data: ")) return;
+
+        if (trimmed === "data: [DONE]") {
+            ctx.receivedDone = true;
+            return;
+        }
+
+        const json = JSON.parse(trimmed.substring(6));
+
+        for (const key in streamChunkHandlers) {
+            if (json[key] !== undefined) {
+                streamChunkHandlers[key](json, ctx);
+            }
+        }
+    };
+
     try {
         while (true) {
             const { done, value } = await reader.read();
@@ -1088,23 +1119,28 @@ async function handleStreamResponse(response) {
             buffer = lines.pop();
 
             for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed.startsWith("data: ") || trimmed === "data: [DONE]")
-                    continue;
-
-                const json = JSON.parse(trimmed.substring(6));
-
-                for (const key in streamChunkHandlers) {
-                    if (json[key] !== undefined) {
-                        streamChunkHandlers[key](json, ctx);
-                    }
-                }
+                processSSELine(line);
             }
+        }
+
+        // Flush any remaining line without trailing newline
+        if (buffer && buffer.trim()) {
+            processSSELine(buffer);
         }
 
         // Flush remaining characters in buffer queue
         while (ctx.charBuffer.length > 0) {
             await new Promise((r) => setTimeout(r, 16));
+        }
+
+        if (ctx.isFirstChunk) {
+            throw new Error("Stream ended with no output (context limit may be exceeded).");
+        }
+        if (ctx.finishReason === "length") {
+            throw new Error("Context limit exceeded (n_ctx reached): generation was truncated.");
+        }
+        if (!ctx.receivedDone && !ctx.finishReason) {
+            throw new Error("Stream interrupted unexpectedly before completion.");
         }
     } catch (streamError) {
         console.error("Error during stream reading:", streamError);

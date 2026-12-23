@@ -302,6 +302,36 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if resp.StatusCode != http.StatusOK {
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		rollbackHistory(localChain)
+		logPrintf("%s llama.cpp returned HTTP %d: %s\n", tagError, resp.StatusCode, strings.TrimSpace(string(errBody)))
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+
+		errMsg := strings.TrimSpace(string(errBody))
+		var llamaErr struct {
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(errBody, &llamaErr) == nil && len(llamaErr.Error) > 0 {
+			var errObj struct {
+				Message string `json:"message"`
+			}
+			var errStr string
+			if json.Unmarshal(llamaErr.Error, &errObj) == nil && errObj.Message != "" {
+				errMsg = errObj.Message
+			} else if json.Unmarshal(llamaErr.Error, &errStr) == nil && errStr != "" {
+				errMsg = errStr
+			}
+		}
+		if errMsg == "" {
+			errMsg = fmt.Sprintf("llama.cpp error (HTTP %d)", resp.StatusCode)
+		}
+		json.NewEncoder(w).Encode(map[string]string{"error": errMsg})
+		return
+	}
+
 	// Streaming transfer and post-processing
 	aiFullContent, streamSuccess := forwardStreamData(w, r, resp.Body, searchSources, remainingCredits)
 
@@ -677,6 +707,19 @@ func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadC
 	w.Header().Set("Connection", "keep-alive")
 	flusher, _ := w.(http.Flusher)
 
+	sendSSEError := func(msg string) {
+		if r.Context().Err() != nil {
+			return
+		}
+		payload, _ := json.Marshal(map[string]interface{}{
+			"error": map[string]string{"message": msg},
+		})
+		fmt.Fprintf(w, "data: %s\n\n", string(payload))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
 	if len(sources) > 0 {
 		sourcesPayload, _ := json.Marshal(map[string]interface{}{
 			"sources":           sources,
@@ -692,6 +735,7 @@ func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadC
 
 	var aiFullContent strings.Builder
 	streamSuccess := false
+	sawErrorChunk := false
 
 Loop:
 	for {
@@ -704,46 +748,67 @@ Loop:
 		}
 
 		line, err := reader.ReadBytes('\n')
+
+		if len(line) > 0 {
+			trimmed := bytes.TrimSpace(line)
+
+			if bytes.HasPrefix(trimmed, []byte("data: ")) {
+				if r.Context().Err() != nil {
+					break
+				}
+
+				w.Write(trimmed)
+				w.Write([]byte("\n\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+
+				data := bytes.TrimSpace(bytes.TrimPrefix(trimmed, []byte("data: ")))
+
+				if bytes.Equal(data, []byte("[DONE]")) || bytes.Contains(data, []byte(`"done":true`)) {
+					logPrintf("\n> %s\n", tagDone)
+					streamSuccess = true
+					break
+				}
+
+				var streamResp struct {
+					Model   string          `json:"model"`
+					Error   json.RawMessage `json:"error"`
+					Choices []struct {
+						Delta struct {
+							Content string `json:"content"`
+						} `json:"delta"`
+					} `json:"choices"`
+				}
+				if jsonErr := json.Unmarshal(data, &streamResp); jsonErr == nil {
+					if len(streamResp.Error) > 0 && string(streamResp.Error) != "null" {
+						sawErrorChunk = true
+					}
+					if len(streamResp.Choices) > 0 {
+						content := streamResp.Choices[0].Delta.Content
+						aiFullContent.WriteString(content)
+						fmt.Print(content)
+					}
+				}
+			} else if bytes.HasPrefix(trimmed, []byte("{")) {
+				sawErrorChunk = true
+				w.Write([]byte("data: "))
+				w.Write(trimmed)
+				w.Write([]byte("\n\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		}
+
 		if err != nil {
 			if err != io.EOF {
 				logPrintf("%s Non-EOF error encountered while reading stream: %v\n", tagWarn, err)
+				sendSSEError(fmt.Sprintf("llama.cpp stream interrupted: %v", err))
+			} else if !streamSuccess && !sawErrorChunk {
+				sendSSEError("llama.cpp closed stream unexpectedly (possible context size exceeded)")
 			}
 			break
-		}
-
-		if bytes.HasPrefix(line, []byte("data: ")) {
-			if r.Context().Err() != nil {
-				break
-			}
-
-			w.Write(line)
-			w.Write([]byte("\n"))
-			if flusher != nil {
-				flusher.Flush()
-			}
-
-			data := bytes.TrimPrefix(line, []byte("data: "))
-			data = bytes.TrimSpace(data)
-
-			if bytes.Equal(data, []byte("[DONE]")) || bytes.Contains(data, []byte(`"done":true`)) {
-				logPrintf("\n> %s\n", tagDone)
-				streamSuccess = true
-				break
-			}
-
-			var streamResp struct {
-				Model   string `json:"model"`
-				Choices []struct {
-					Delta struct {
-						Content string `json:"content"`
-					} `json:"delta"`
-				} `json:"choices"`
-			}
-			if err := json.Unmarshal(data, &streamResp); err == nil && len(streamResp.Choices) > 0 {
-				content := streamResp.Choices[0].Delta.Content
-				aiFullContent.WriteString(content)
-				fmt.Print(content)
-			}
 		}
 	}
 

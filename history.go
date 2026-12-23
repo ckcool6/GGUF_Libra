@@ -153,7 +153,7 @@ func filterMessagesByToken(history []Message, maxTokens int) []Message {
 
 		msgTokens := getMessageTokens(msg)
 
-		if totalTokens+msgTokens > maxTokens {
+		if len(result) > 0 && totalTokens+msgTokens > maxTokens {
 			break // Stop including older messages once token limit is reached
 		}
 
