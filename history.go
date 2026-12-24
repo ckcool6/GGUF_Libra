@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/pkoukk/tiktoken-go"
+	tiktoken_loader "github.com/pkoukk/tiktoken-go-loader"
 	"gopkg.in/yaml.v3"
 )
 
@@ -66,7 +67,8 @@ func config_init() {
 	}
 
 	// 6. Initialize Tiktoken BPE encoder for token usage calculation and context management
-	stopLoading := StartLoading("Initializing token encoder (may download vocab)...")
+	stopLoading := StartLoading("Initializing token encoder...")
+	tiktoken.SetBpeLoader(tiktoken_loader.NewOfflineLoader())
 	tkm, err = tiktoken.GetEncoding("cl100k_base")
 	stopLoading()
 	if err != nil {
