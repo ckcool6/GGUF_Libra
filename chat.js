@@ -1532,10 +1532,10 @@ async function showForkModal({
 function setArchiveBtnCompressed(btn) {
     if (!btn) return;
     btn.disabled = true;
-    btn.title = "Already compressed. Send a new message to continue.";
+    btn.title = "Already saved. Send a new message to continue.";
     btn.className =
         "archive-btn flex items-center gap-1 px-2 py-1 rounded-lg bg-gray-100/80 dark:bg-[#1C1B1A]/60 border border-gray-200/60 dark:border-[#282726]/60 text-gray-400 dark:text-[#6F6E69] cursor-not-allowed opacity-70 transition-all";
-    btn.innerHTML = `<span>✓</span><span>Compressed</span>`;
+    btn.innerHTML = `<span>✓</span><span>Saved</span>`;
 }
 
 function createNotebookBar({ compressed = false } = {}) {
@@ -1591,7 +1591,7 @@ function createNotebookBar({ compressed = false } = {}) {
 
             <button class="archive-btn flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#1C1B1A] border border-gray-200/90 dark:border-[#282726] text-gray-700 dark:text-[#CECDC3] hover:text-blue-600 dark:hover:text-[#4385BE] hover:border-blue-300 dark:hover:border-[#4385BE]/30 hover:bg-blue-50/60 dark:hover:bg-[#205EA6]/10 shadow-xs active:scale-[0.98] transition-all">
                 <span>${COMPRESS_ICON_HTML}</span>
-                <span>Compress</span>
+                <span>Save</span>
             </button>
         </div>
     `;
@@ -1619,8 +1619,22 @@ function createNotebookBar({ compressed = false } = {}) {
         const originalContent = archiveBtn.innerHTML;
 
         try {
-            archiveBtn.innerHTML = `<span class="text-blue-500 animate-spin">${LOADING_HTML}</span> Compressing...`;
+            archiveBtn.innerHTML = `<span class="text-blue-500 animate-spin">${LOADING_HTML}</span> Saving...`;
             archiveBtn.disabled = true;
+
+            // Save summary if edited before compressing
+            const summaryBox = notebookBar.parentElement?.querySelector(".summary-box");
+            const textarea = summaryBox?.querySelector("textarea");
+            if (textarea && textarea.value.trim()) {
+                const saveRes = await fetch("/api/edit-abstract", {
+                    method: "POST",
+                    headers: getHeaders(),
+                    body: JSON.stringify({ abstract: textarea.value.trim() }),
+                });
+                if (!saveRes.ok) {
+                    throw new Error("Failed to save summary");
+                }
+            }
 
             const endpoint = inSideBranch ? "/api/fork-side" : "/api/archive-main";
             const fetchOptions = inSideBranch
@@ -1639,7 +1653,7 @@ function createNotebookBar({ compressed = false } = {}) {
             // If no summary exists, prompt to generate summary first
             if (res.status === 412) {
                 const errData = await res.json().catch(() => ({}));
-                alert(errData.error || "Please click Summary to generate a summary before compressing.");
+                alert(errData.error || "Please click Summary to generate a summary before saving.");
                 archiveBtn.innerHTML = originalContent;
                 archiveBtn.disabled = false;
                 return;
@@ -1659,12 +1673,13 @@ function createNotebookBar({ compressed = false } = {}) {
                 }, 50);
             } else {
                 const err = await res.json().catch(() => ({}));
-                alert(err.error || "Compress failed");
+                alert(err.error || "Save failed");
                 archiveBtn.innerHTML = originalContent;
                 archiveBtn.disabled = false;
             }
         } catch (e) {
             console.error(e);
+            alert(e.message);
             archiveBtn.innerHTML = originalContent;
             archiveBtn.disabled = false;
         }
@@ -1753,9 +1768,6 @@ function createNotebookBar({ compressed = false } = {}) {
                 <div class="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-mono font-medium">
                     <span>${SUMMARY_HTML}</span> Conversation Summary
                 </div>
-                <div id="summary-actions" class="flex items-center gap-2">
-                    <!-- Save button injected here -->
-                </div>
             </div>
             <div class="summary-content markdown-body text-xs opacity-90">processing...</div>
             `;
@@ -1770,7 +1782,7 @@ function createNotebookBar({ compressed = false } = {}) {
             scrollToBottomIfNear();
 
             const contentDiv = summaryBox.querySelector(".summary-content");
-            const actionsDiv = summaryBox.querySelector("#summary-actions");
+            // const actionsDiv = summaryBox.querySelector("#summary-actions");
             const customUrl = localStorage.getItem("custom_api_url") || "";
             const customKey = localStorage.getItem("custom_api_key") || "";
 
@@ -1817,53 +1829,12 @@ function createNotebookBar({ compressed = false } = {}) {
                     el.style.height = el.scrollHeight + "px";
                 };
 
-                // Create save button
-                const saveBtn = document.createElement("button");
-                saveBtn.className =
-                    "hidden flex items-center gap-1 px-2 py-0.5 bg-emerald-500 text-white rounded-md text-[10px] hover:bg-emerald-600 transition-all shadow-sm animate-fade-in";
-                saveBtn.innerHTML = `<span>✓</span> Save Changes`;
-
-                // Define save action logic
-                const performSave = async () => {
-                    saveBtn.innerHTML = `<span>${LOADING_HTML}</span> Saving...`;
-                    try {
-                        await fetch("/api/edit-abstract", {
-                            method: "POST",
-                            headers: getHeaders(),
-                            body: JSON.stringify({ abstract: textarea.value }),
-                        });
-                        // Show saved state, then hide
-                        saveBtn.innerHTML = `<span>✓</span> Saved`;
-                        saveBtn.classList.replace(
-                            "bg-emerald-500",
-                            "bg-blue-500",
-                        );
-                        setTimeout(() => {
-                            saveBtn.classList.add("hidden");
-                            saveBtn.classList.replace(
-                                "bg-blue-500",
-                                "bg-emerald-500",
-                            );
-                            saveBtn.innerHTML = `<span>✓</span> Save Changes`;
-                        }, 1500);
-                    } catch (e) {
-                        saveBtn.innerHTML = `❌ Failed`;
-                    }
-                };
-
-                saveBtn.onclick = performSave;
-
-                // Listen to textarea input: show save button on modification
                 textarea.addEventListener("input", () => {
                     adjustHeight(textarea);
-                    if (saveBtn.classList.contains("hidden")) {
-                        saveBtn.classList.remove("hidden");
-                    }
                 });
 
                 contentDiv.innerHTML = "";
                 contentDiv.appendChild(textarea);
-                actionsDiv.appendChild(saveBtn);
 
                 setTimeout(() => {
                     adjustHeight(textarea);
