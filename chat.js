@@ -99,6 +99,16 @@ const WARNING_ICON_HTML = `
     <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
 </svg>`;
 
+const RETRY_ICON_HTML = `
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -0.125em;">
+  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+  <path d="M3 3v5h5"/>
+  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+  <path d="M21 21v-5h-5"/>
+</svg>
+`;
+
+
 // ==================================== UTILITY FUNCTIONS =====================================
 // Escape user plain text and handle line breaks
 function formatUserText(str) {
@@ -1768,6 +1778,12 @@ function createNotebookBar({ compressed = false } = {}) {
                 <div class="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-mono font-medium">
                     <span>${SUMMARY_HTML}</span> Conversation Summary
                 </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" class="retry-summary-btn hidden flex items-center gap-1 text-[11px] font-mono text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 hover:bg-amber-100/60 dark:hover:bg-amber-900/30 px-2 py-0.5 rounded-md transition-all active:scale-95 cursor-pointer" title="Regenerate Summary">
+                        <span>${RETRY_ICON_HTML}</span>
+                        <span>Retry</span>
+                    </button>
+                </div>
             </div>
             <div class="summary-content markdown-body text-xs opacity-90">processing...</div>
             `;
@@ -1835,6 +1851,45 @@ function createNotebookBar({ compressed = false } = {}) {
 
                 contentDiv.innerHTML = "";
                 contentDiv.appendChild(textarea);
+
+                // Bind Retry summary event
+                const retryBtn = summaryBox.querySelector(".retry-summary-btn");
+                if (retryBtn) {
+                    retryBtn.classList.remove("hidden");
+                    retryBtn.addEventListener("click", async () => {
+                        if (retryBtn.disabled) return;
+                        const originalHtml = retryBtn.innerHTML;
+
+                        try {
+                            retryBtn.disabled = true;
+                            retryBtn.innerHTML = `<span class="animate-spin">${LOADING_HTML}</span><span>Retrying...</span>`;
+
+                            const res = await fetch("/api/generate-abstract", {
+                                method: "POST",
+                                headers: getHeaders(),
+                                body: JSON.stringify({
+                                    custom_url: customUrl,
+                                    custom_key: customKey,
+                                }),
+                            });
+
+                            if (!res.ok) throw new Error("Failed to regenerate summary");
+
+                            const data = await res.json();
+                            const newText = data.abstract || data.DialogAbstract || "";
+
+                            textarea.value = newText;
+                            adjustHeight(textarea);
+                            chatBox.scrollTop = chatBox.scrollHeight;
+                        } catch (err) {
+                            console.error("Retry summary failed:", err);
+                            alert("Failed to retry summary: " + err.message);
+                        } finally {
+                            retryBtn.disabled = false;
+                            retryBtn.innerHTML = originalHtml;
+                        }
+                    });
+                }
 
                 setTimeout(() => {
                     adjustHeight(textarea);
