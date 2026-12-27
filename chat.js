@@ -1248,30 +1248,20 @@ async function doForkSide(withSummary, preferredPromptId = null) {
                     <span>Generating summary before branching...</span>
                 </div>
             `;
+
             chatBox.appendChild(loadingNotice);
             chatBox.scrollTop = chatBox.scrollHeight;
 
-            const customUrl = localStorage.getItem("custom_api_url") || "";
-            const customKey = localStorage.getItem("custom_api_key") || "";
-
-            const absRes = await fetch("/api/generate-abstract", {
-                method: "POST",
-                headers: getHeaders(),
-                body: JSON.stringify({
-                    custom_url: customUrl,
-                    custom_key: customKey,
-                }),
-            });
-
-            loadingNotice.remove();
-
-            if (!absRes.ok) {
+            let generatedAbstract = "";
+            try {
+                generatedAbstract = await generateSummary();
+            } catch (absErr) {
+                console.error("Failed to generate summary:", absErr);
                 alert("Failed to generate summary; unable to fork side branch.");
                 return;
+            } finally {
+                loadingNotice.remove();
             }
-
-            const data = await absRes.json();
-            const generatedAbstract = data.abstract || data.DialogAbstract || "";
 
             modalResult = await showForkModal({
                 initialSummary: generatedAbstract,
@@ -1539,6 +1529,28 @@ async function showForkModal({
 }
 
 // ========================== create bar ==================================
+async function generateSummary() {
+    const customUrl = localStorage.getItem("custom_api_url") || "";
+    const customKey = localStorage.getItem("custom_api_key") || "";
+
+    const res = await fetch("/api/generate-abstract", {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify({
+            custom_url: customUrl,
+            custom_key: customKey,
+        }),
+    });
+
+    if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || errData.message || "Failed to generate summary");
+    }
+
+    const data = await res.json();
+    return (data.abstract || data.DialogAbstract || "").trim();
+}
+
 function setArchiveBtnCompressed(btn) {
     if (!btn) return;
     btn.disabled = true;
@@ -1797,27 +1809,13 @@ function createNotebookBar({ compressed = false } = {}) {
 
             scrollToBottomIfNear();
 
+            // generate call
             const contentDiv = summaryBox.querySelector(".summary-content");
-            // const actionsDiv = summaryBox.querySelector("#summary-actions");
-            const customUrl = localStorage.getItem("custom_api_url") || "";
-            const customKey = localStorage.getItem("custom_api_key") || "";
 
             try {
                 btn.innerHTML = `<span class="text-amber-500 animate-spin">${LOADING_HTML}</span> waiting...`;
 
-                const res = await fetch("/api/generate-abstract", {
-                    method: "POST",
-                    headers: getHeaders(),
-                    body: JSON.stringify({
-                        custom_url: customUrl,
-                        custom_key: customKey,
-                    }),
-                });
-
-                if (!res.ok) throw new Error("Failed to generate summary");
-
-                const data = await res.json();
-                const textResult = data.abstract || data.DialogAbstract || "";
+                const textResult = await generateSummary();
 
                 // Remove stale summary boxes from earlier turns in the same active chapter
                 document
@@ -1864,19 +1862,7 @@ function createNotebookBar({ compressed = false } = {}) {
                             retryBtn.disabled = true;
                             retryBtn.innerHTML = `<span class="animate-spin">${LOADING_HTML}</span><span>Retrying...</span>`;
 
-                            const res = await fetch("/api/generate-abstract", {
-                                method: "POST",
-                                headers: getHeaders(),
-                                body: JSON.stringify({
-                                    custom_url: customUrl,
-                                    custom_key: customKey,
-                                }),
-                            });
-
-                            if (!res.ok) throw new Error("Failed to regenerate summary");
-
-                            const data = await res.json();
-                            const newText = data.abstract || data.DialogAbstract || "";
+                            const newText = await generateSummary();
 
                             textarea.value = newText;
                             adjustHeight(textarea);
@@ -2012,9 +1998,6 @@ async function handleMergeAction(btn) {
         btn.innerHTML = `<span class="text-purple-500 animate-spin">${LOADING_HTML}</span> Merging...`;
         btn.disabled = true;
 
-        const customUrl = localStorage.getItem("custom_api_url") || "";
-        const customKey = localStorage.getItem("custom_api_key") || "";
-
         // Attempt merge
         let res = await fetch("/api/merge", {
             method: "POST",
@@ -2025,21 +2008,9 @@ async function handleMergeAction(btn) {
         if (res.status === 412) {
             btn.innerHTML = `<span class="text-amber-500 animate-pulse">${SUMMARY_HTML}</span> Summarizing...`;
 
-            const sumRes = await fetch("/api/generate-abstract", {
-                method: "POST",
-                headers: getHeaders(),
-                body: JSON.stringify({
-                    custom_url: customUrl,
-                    custom_key: customKey,
-                }),
-            });
-
-            if (!sumRes.ok) {
+            const generatedAbstract = await generateSummary().catch(() => {
                 throw new Error("Automatic summary generation failed. Please click Summary manually.");
-            }
-
-            const sumData = await sumRes.json();
-            const generatedAbstract = (sumData.abstract || sumData.DialogAbstract || "").trim();
+            });
 
             const modalResult = await showForkModal({
                 initialSummary: generatedAbstract,
