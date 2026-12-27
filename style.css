@@ -157,6 +157,8 @@ footer {
     line-height: 1.6;
     overflow-wrap: anywhere;
     word-break: break-word;
+    width: fit-content;
+    max-width: 100%;
 }
 
 #chat-box .user-bubble {

@@ -706,7 +706,7 @@ async function loadHistory() {
                     wrapper.className = `message-row flex justify-start items-start gap-3 mb-8 ${isDiscarded ? 'is-discarded' : ''}`;
                     wrapper.innerHTML = `
                          ${aiAvatarHtml}
-                        <div class="flex flex-col max-w-[90%] w-full">
+                         <div class="flex flex-col max-w-[90%] w-full items-start">
                             <div class="ai-bubble p-4 rounded-2xl markdown-body ${extraCardClass}">
                                 ${bubbleInnerHtml}
                             </div>
@@ -1006,7 +1006,7 @@ const streamChunkHandlers = {
             const html = `
                 <div class="message-row flex justify-start items-start gap-3 mb-8">
                     ${getAiAvatarHtml()}
-                    <div class="flex flex-col max-w-[85%]">
+                     <div class="flex flex-col max-w-[85%] items-start">
                         <div id="${ctx.currentBubbleId}" class="ai-bubble p-4 rounded-2xl markdown-body">
                         </div>
                         <div id="meta-${ctx.currentBubbleId}" class="flex items-center gap-3 px-2 mt-1.5 text-xs text-gray-400 dark:text-gray-400 font-['JetBrains_Mono'] opacity-80">
