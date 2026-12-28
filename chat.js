@@ -1691,13 +1691,12 @@ function createNotebookBar({ compressed = false } = {}) {
             if (res.ok) {
                 setArchiveBtnCompressed(archiveBtn);
 
-                setTimeout(() => {
-                    loadHistory().then(() => {
-                        get_ctx_usage();
-                        // Scroll to bottom after history reload is complete
-                        setTimeout(() => {
-                            chatBox.scrollTop = chatBox.scrollHeight;
-                        }, 30);
+                setTimeout(async () => {
+                    await loadHistory();
+                    get_ctx_usage();
+                    requestAnimationFrame(() => {
+                        chatBox.scrollTop = chatBox.scrollHeight;
+                        scheduleMinimapRender();
                     });
                 }, 50);
             } else {
@@ -3982,19 +3981,29 @@ window.addEventListener("mouseup", () => {
 });
 
 // Sync slider position on scroll, image load, theme switch, and resize
+let minimapRafId = null;
+function scheduleMinimapRender() {
+    if (minimapRafId !== null) return;
+    minimapRafId = requestAnimationFrame(() => {
+        minimapRafId = null;
+        renderMinimap();
+    });
+}
+
 chatBox?.addEventListener("scroll", syncMinimapSlider, { passive: true });
 chatBox?.addEventListener(
     "load",
     (e) => {
-        if (e.target.tagName === "IMG") renderMinimap();
+        if (e.target.tagName === "IMG") scheduleMinimapRender();
     },
     true
 );
-window.addEventListener("resize", renderMinimap);
+window.addEventListener("resize", scheduleMinimapRender);
+document.fonts?.ready?.then(() => scheduleMinimapRender());
 
 // Re-render minimap colors automatically when dark/light mode changes
 new MutationObserver(() => {
-    renderMinimap();
+    scheduleMinimapRender();
 }).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["class"],

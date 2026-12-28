@@ -143,8 +143,7 @@ footer {
 /* ========================================================================== */
 
 .message-row {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 100px;
+    contain: layout style;
 }
 
 #chat-box .ai-bubble,
