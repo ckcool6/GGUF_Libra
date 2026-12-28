@@ -3675,99 +3675,202 @@ initLifeline();
 
 const minimapContainer = document.getElementById("chat-minimap");
 const minimapViewport = document.getElementById("minimap-viewport");
+const minimapTrack = document.getElementById("minimap-track");
 const minimapCanvas = document.getElementById("minimap-canvas");
 const minimapSlider = document.getElementById("minimap-slider");
 
+// Fixed readable scale (similar to VS Code minimap density)
+const MINIMAP_SCALE = 0.18;
+const MIN_SLIDER_HEIGHT = 28;
+
 let isDraggingMinimap = false;
+let justDraggedMinimap = false;
 let minimapDragStartY = 0;
 let minimapScrollStartTop = 0;
+let currentCanvasOffset = 0;
 
 /**
- * Render pseudo-code lines and structure on HTML5 Canvas
+ * Deterministic pseudo-random generator [0, 1) to prevent line flicker on re-render
+ */
+function minimapPseudoRandom(seed) {
+    const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+    return x - Math.floor(x);
+}
+
+/**
+ * Compute consistent slider height for the minimap viewport
+ */
+function getMinimapSliderHeight(totalHeight, clientHeight, viewportHeight) {
+    if (totalHeight <= clientHeight) {
+        return Math.min(viewportHeight, Math.max(MIN_SLIDER_HEIGHT, clientHeight * MINIMAP_SCALE));
+    }
+    return Math.max(MIN_SLIDER_HEIGHT, Math.min(viewportHeight * 0.8, clientHeight * MINIMAP_SCALE));
+}
+
+/**
+ * Render pseudo-code lines and structure on HTML5 Canvas using a fixed scale
  */
 function renderMinimap() {
-    if (!minimapCanvas || !chatBox || !minimapContainer) return;
+    if (!minimapCanvas || !chatBox || !minimapContainer || !minimapViewport) return;
 
-    // Check if element is currently hidden via CSS (e.g. on small screen)
+    // Skip rendering if hidden on smaller viewports
     if (window.getComputedStyle(minimapContainer).display === "none") return;
 
     const totalHeight = chatBox.scrollHeight;
-    const clientHeight = chatBox.clientHeight;
-    const rect = minimapViewport.getBoundingClientRect();
+    const viewportRect = minimapViewport.getBoundingClientRect();
+    if (viewportRect.height <= 0 || viewportRect.width <= 0) return;
 
-    // Ensure minimap remains visible even with short content
-    if (rect.height <= 0) return;
     minimapContainer.style.opacity = "1";
     minimapContainer.style.pointerEvents = "auto";
 
-    // Handle high DPI displays to avoid blurriness
+    // Fixed scaling: canvas grows proportionally with full conversation height
+    const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
+    const canvasLogicalHeight = Math.max(viewportRect.height, contentMinimapHeight);
+    const canvasLogicalWidth = viewportRect.width;
+
+    // Handle high DPI displays for crisp micro-lines
     const dpr = window.devicePixelRatio || 1;
-    minimapCanvas.width = rect.width * dpr;
-    minimapCanvas.height = rect.height * dpr;
+    minimapCanvas.width = Math.round(canvasLogicalWidth * dpr);
+    minimapCanvas.height = Math.round(canvasLogicalHeight * dpr);
+    minimapCanvas.style.width = `${canvasLogicalWidth}px`;
+    minimapCanvas.style.height = `${canvasLogicalHeight}px`;
+    minimapCanvas.style.willChange = "transform";
+
+    // Ensure slider stays anchored to top-left regardless of HTML wrapper structure
+    if (minimapTrack) {
+        minimapTrack.style.transform = "none";
+    }
+    if (minimapSlider) {
+        minimapSlider.style.top = "0px";
+        minimapSlider.style.zIndex = "10";
+        minimapSlider.style.willChange = "transform";
+    }
 
     const ctx = minimapCanvas.getContext("2d");
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, rect.width, rect.height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, canvasLogicalWidth, canvasLogicalHeight);
 
-    // Calculate vertical ratio safely (avoids exploding scale when totalHeight < clientHeight)
-    const effectiveTotal = Math.max(totalHeight, clientHeight);
-    const ratio = rect.height / effectiveTotal;
     const isDark = document.documentElement.classList.contains("dark");
+    const chatBoxRect = chatBox.getBoundingClientRect();
+    const chatScrollTop = chatBox.scrollTop;
+
+    // Helper to draw rounded silhouette boxes safely
+    const drawRoundedBox = (x, y, w, h, r) => {
+        if (ctx.roundRect) {
+            ctx.beginPath();
+            ctx.roundRect(x, y, w, h, r);
+            ctx.fill();
+        } else {
+            ctx.fillRect(x, y, w, h);
+        }
+    };
 
     // Scan all message rows in the chat container
     const rows = chatBox.querySelectorAll(".message-row");
-    rows.forEach((row) => {
-        const rowTop = row.offsetTop * ratio;
-        const rowHeight = Math.max(3, row.offsetHeight * ratio);
+    rows.forEach((row, rowIndex) => {
+        const bubble = row.querySelector(".user-bubble, .ai-bubble");
+        if (!bubble) return;
+
+        // Use bounding rect to get exact offset inside chatBox regardless of offsetParent
+        const bubbleRect = bubble.getBoundingClientRect();
+        if (bubbleRect.height <= 0) return;
+
+        const bubbleTop = (bubbleRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE;
+        const bubbleHeight = Math.max(7, bubbleRect.height * MINIMAP_SCALE);
+
         const isUser = Boolean(row.querySelector(".user-bubble"));
-        const isSummary = Boolean(row.querySelector(".summary-box"));
         const isMerge = Boolean(row.querySelector(".merge-context-card"));
         const isDiscarded = row.classList.contains("is-discarded");
 
         // 1. Draw bubble background silhouette
-        ctx.fillStyle = isDark ? "rgba(255, 255, 255, 0.04)" : "rgba(0, 0, 0, 0.03)";
-        if (isUser) {
-            ctx.fillStyle = isDark ? "rgba(32, 94, 166, 0.18)" : "rgba(32, 94, 166, 0.08)";
-        } else if (isSummary) {
-            ctx.fillStyle = isDark ? "rgba(208, 162, 21, 0.18)" : "rgba(208, 162, 21, 0.1)";
+        if (isDiscarded) {
+            ctx.fillStyle = isDark ? "rgba(255, 255, 255, 0.025)" : "rgba(0, 0, 0, 0.02)";
+        } else if (isUser) {
+            ctx.fillStyle = isDark ? "rgba(32, 94, 166, 0.28)" : "rgba(32, 94, 166, 0.12)";
         } else if (isMerge) {
-            ctx.fillStyle = isDark ? "rgba(206, 93, 151, 0.18)" : "rgba(206, 93, 151, 0.1)";
+            ctx.fillStyle = isDark ? "rgba(206, 93, 151, 0.28)" : "rgba(206, 93, 151, 0.12)";
+        } else {
+            ctx.fillStyle = isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(0, 0, 0, 0.04)";
         }
-        ctx.fillRect(4, rowTop, rect.width - 8, rowHeight);
+        drawRoundedBox(4, bubbleTop, canvasLogicalWidth - 8, bubbleHeight, 3);
 
         // 2. Determine semantic color for micro text lines (Flexoki palette)
         let strokeColor = isDark ? "#CECDC3" : "#282726";
         if (isDiscarded) strokeColor = "#6F6E69";
         else if (isUser) strokeColor = "#205EA6";
-        else if (isSummary) strokeColor = "#D0A215";
         else if (isMerge) strokeColor = "#CE5D97";
 
         ctx.fillStyle = strokeColor;
 
         // 3. Render code blocks or text pseudo-lines
-        const preElements = row.querySelectorAll("pre");
+        const preElements = bubble.querySelectorAll("pre");
         if (preElements.length > 0) {
-            preElements.forEach((pre) => {
-                const preTop = pre.offsetTop * ratio;
-                const preHeight = Math.max(4, pre.offsetHeight * ratio);
+            preElements.forEach((pre, preIndex) => {
+                const preRect = pre.getBoundingClientRect();
+                const preTop = (preRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE;
+                const preHeight = Math.max(5, preRect.height * MINIMAP_SCALE);
 
-                // Code block dark background
                 ctx.fillStyle = isDark ? "#1e1f22" : "#e5e7eb";
-                ctx.fillRect(7, preTop, rect.width - 14, preHeight);
+                drawRoundedBox(6, preTop, canvasLogicalWidth - 12, preHeight, 2);
 
-                // Micro syntax lines inside code block
                 ctx.fillStyle = strokeColor;
-                for (let y = preTop + 1.5; y < preTop + preHeight - 1; y += 3) {
-                    const lineWidth = (rect.width - 18) * (0.35 + Math.random() * 0.55);
-                    ctx.fillRect(9, y, lineWidth, 1.2);
+                let lineIdx = 0;
+                for (let y = preTop + 2; y < preTop + preHeight - 1.5; y += 3.2) {
+                    const rand = minimapPseudoRandom(rowIndex * 100 + preIndex * 31 + lineIdx++);
+                    const lineWidth = (canvasLogicalWidth - 16) * (0.35 + rand * 0.55);
+                    ctx.fillRect(8, y, lineWidth, 1.5);
                 }
             });
         } else {
-            // Regular text paragraph micro-lines
-            const lineSpacing = 2.8;
-            for (let y = rowTop + 2; y < rowTop + rowHeight - 2; y += lineSpacing) {
-                const lineWidth = (rect.width - 16) * (0.45 + Math.random() * 0.5);
-                ctx.fillRect(8, y, lineWidth, 1.2);
+            const textContent = bubble.textContent.trim();
+            const approxLines = Math.max(
+                1,
+                Math.min(Math.round(bubbleRect.height / 24), Math.ceil(textContent.length / 28))
+            );
+
+            if (approxLines === 1) {
+                // Single-line bubble: draw a single crisp bar scaled to text length
+                const shortWidth = Math.min(canvasLogicalWidth - 16, Math.max(12, textContent.length * 6));
+                ctx.fillRect(8, bubbleTop + bubbleHeight / 2 - 0.8, shortWidth, 1.6);
+            } else {
+                // Multi-line bubble: evenly distribute pseudo-lines
+                const lineGap = Math.min(4.2, (bubbleHeight - 4) / approxLines);
+                let currentY = bubbleTop + 2.5;
+
+                for (let i = 0; i < approxLines; i++) {
+                    if (currentY >= bubbleTop + bubbleHeight - 2) break;
+
+                    const isLastLine = i === approxLines - 1;
+                    const rand = minimapPseudoRandom(rowIndex * 97 + i * 13);
+                    const widthFactor = isLastLine ? 0.3 + rand * 0.3 : 0.5 + rand * 0.45;
+                    const lineWidth = (canvasLogicalWidth - 16) * widthFactor;
+
+                    ctx.fillRect(8, currentY, lineWidth, 1.5);
+                    currentY += Math.max(3, lineGap);
+                }
+            }
+        }
+
+        // 4. Render summary box separately in amber if present and visible
+        const summaryBox = row.querySelector(".summary-box");
+        if (summaryBox && !summaryBox.classList.contains("hidden")) {
+            const sumRect = summaryBox.getBoundingClientRect();
+            if (sumRect.height > 0) {
+                const sumTop = (sumRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE;
+                const sumHeight = Math.max(6, sumRect.height * MINIMAP_SCALE);
+
+                ctx.fillStyle = isDiscarded
+                    ? (isDark ? "rgba(255, 255, 255, 0.025)" : "rgba(0, 0, 0, 0.02)")
+                    : (isDark ? "rgba(208, 162, 21, 0.24)" : "rgba(208, 162, 21, 0.14)");
+                drawRoundedBox(4, sumTop, canvasLogicalWidth - 8, sumHeight, 3);
+
+                ctx.fillStyle = isDiscarded ? "#6F6E69" : "#D0A215";
+                let sIdx = 0;
+                for (let y = sumTop + 2.5; y < sumTop + sumHeight - 2; y += 3.5) {
+                    const rand = minimapPseudoRandom(rowIndex * 131 + sIdx++);
+                    const lineWidth = (canvasLogicalWidth - 16) * (0.4 + rand * 0.5);
+                    ctx.fillRect(8, y, lineWidth, 1.5);
+                }
             }
         }
     });
@@ -3776,70 +3879,124 @@ function renderMinimap() {
 }
 
 /**
- * Synchronize viewport lens slider position and height
+ * Synchronize viewport lens slider and background canvas with normalized scroll progress
  */
 function syncMinimapSlider() {
-    if (!minimapSlider || !chatBox || !minimapViewport) return;
+    if (!minimapSlider || !chatBox || !minimapViewport || !minimapCanvas) return;
+
     const totalHeight = chatBox.scrollHeight;
     const clientHeight = chatBox.clientHeight;
-    const trackHeight = minimapViewport.clientHeight;
-    if (totalHeight <= 0 || trackHeight <= 0) return;
+    const viewportHeight = minimapViewport.clientHeight;
+    if (totalHeight <= 0 || viewportHeight <= 0) return;
 
-    // If chat content fits in a single screen, slider covers the entire track
-    if (totalHeight <= clientHeight) {
-        minimapSlider.style.height = `${trackHeight}px`;
-        minimapSlider.style.transform = `translateY(0px)`;
+    const sliderHeight = getMinimapSliderHeight(totalHeight, clientHeight, viewportHeight);
+    minimapSlider.style.top = "0px";
+    minimapSlider.style.height = `${sliderHeight}px`;
+
+    const maxChatScroll = totalHeight - clientHeight;
+    if (maxChatScroll <= 0) {
+        currentCanvasOffset = 0;
+        minimapCanvas.style.transform = "translateY(0px)";
+        minimapSlider.style.transform = "translateY(0px)";
         return;
     }
 
-    const ratio = trackHeight / totalHeight;
-    const sliderHeight = Math.max(24, clientHeight * ratio);
-    const sliderTop = chatBox.scrollTop * ratio;
+    // Normalized scroll progress [0, 1]
+    const scrollProgress = Math.max(0, Math.min(1, chatBox.scrollTop / maxChatScroll));
+    const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
 
-    minimapSlider.style.height = `${sliderHeight}px`;
-    minimapSlider.style.transform = `translateY(${sliderTop}px)`;
+    // Parallax canvas scrolling when total scaled height exceeds viewport
+    const canvasMaxScroll = Math.max(0, contentMinimapHeight - viewportHeight);
+    currentCanvasOffset = scrollProgress * canvasMaxScroll;
+    minimapCanvas.style.transform = `translateY(-${currentCanvasOffset}px)`;
+
+    // Slider glides 1:1 like a native scrollbar thumb within the visible track
+    const effectiveTrackHeight = Math.min(viewportHeight, contentMinimapHeight);
+    const sliderMaxTravel = Math.max(0, effectiveTrackHeight - sliderHeight);
+    const sliderTopInViewport = scrollProgress * sliderMaxTravel;
+
+    minimapSlider.style.transform = `translateY(${sliderTopInViewport}px)`;
 }
 
 // ---------------- Interaction: Click to jump & Drag to scroll ----------------
 
-// Click on minimap track to smoothly jump viewport
+// Click on minimap canvas to jump to that exact spot
 minimapViewport?.addEventListener("click", (e) => {
-    if (e.target === minimapSlider) return;
-    const rect = minimapViewport.getBoundingClientRect();
-    const clickY = e.clientY - rect.top;
-    const ratio = minimapViewport.clientHeight / chatBox.scrollHeight;
+    if (e.target === minimapSlider || justDraggedMinimap) return;
+
+    const viewportRect = minimapViewport.getBoundingClientRect();
+    const clickYInViewport = e.clientY - viewportRect.top;
+    const clickYOnCanvas = clickYInViewport + currentCanvasOffset;
+    const targetScrollTop = clickYOnCanvas / MINIMAP_SCALE - chatBox.clientHeight / 2;
 
     chatBox.scrollTo({
-        top: clickY / ratio - chatBox.clientHeight / 2,
+        top: Math.max(0, targetScrollTop),
         behavior: "smooth",
     });
 });
 
-// Dragging lens slider (Native VS Code dragging mechanics)
+// Dragging lens slider (1:1 locked scrollbar behavior with parallax canvas)
 minimapSlider?.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     isDraggingMinimap = true;
+    justDraggedMinimap = false;
     minimapDragStartY = e.clientY;
     minimapScrollStartTop = chatBox.scrollTop;
     document.body.style.userSelect = "none";
 });
 
 window.addEventListener("mousemove", (e) => {
-    if (!isDraggingMinimap) return;
+    if (!isDraggingMinimap || !chatBox || !minimapViewport) return;
+
+    const totalHeight = chatBox.scrollHeight;
+    const clientHeight = chatBox.clientHeight;
+    const viewportHeight = minimapViewport.clientHeight;
+    const maxChatScroll = totalHeight - clientHeight;
+    if (maxChatScroll <= 0 || viewportHeight <= 0) return;
+
     const deltaY = e.clientY - minimapDragStartY;
-    const ratio = minimapViewport.clientHeight / chatBox.scrollHeight;
-    chatBox.scrollTop = minimapScrollStartTop + deltaY / ratio;
+    if (Math.abs(deltaY) > 2) {
+        justDraggedMinimap = true;
+    }
+
+    const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
+    const sliderHeight = getMinimapSliderHeight(totalHeight, clientHeight, viewportHeight);
+    const effectiveTrackHeight = Math.min(viewportHeight, contentMinimapHeight);
+    const sliderMaxTravel = Math.max(1, effectiveTrackHeight - sliderHeight);
+
+    // Map viewport drag distance directly to chat scroll progress
+    const deltaScroll = (deltaY / sliderMaxTravel) * maxChatScroll;
+    chatBox.scrollTop = Math.max(0, Math.min(maxChatScroll, minimapScrollStartTop + deltaScroll));
+    syncMinimapSlider();
 });
 
 window.addEventListener("mouseup", () => {
     if (isDraggingMinimap) {
         isDraggingMinimap = false;
         document.body.style.userSelect = "";
+        setTimeout(() => {
+            justDraggedMinimap = false;
+        }, 0);
     }
 });
 
-// Sync slider position on scroll and resize
+// Sync slider position on scroll, image load, theme switch, and resize
 chatBox?.addEventListener("scroll", syncMinimapSlider, { passive: true });
-window.addEventListener("resize", () => {
+chatBox?.addEventListener(
+    "load",
+    (e) => {
+        if (e.target.tagName === "IMG") renderMinimap();
+    },
+    true
+);
+window.addEventListener("resize", renderMinimap);
+
+// Re-render minimap colors automatically when dark/light mode changes
+new MutationObserver(() => {
     renderMinimap();
+}).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
 });
 
