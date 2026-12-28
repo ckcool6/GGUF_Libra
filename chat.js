@@ -762,8 +762,6 @@ async function loadHistory() {
             attachCodeCopyButtons(chatBox);
             chatBox.querySelectorAll(".ai-bubble, .user-bubble").forEach((el) => {
                 twemoji.parse(el, { folder: "svg", ext: ".svg" });
-                // Refresh left minimap after history loaded
-                renderVsCodeMinimap();
             });
         } else {
             chatBox.innerHTML = `
@@ -774,6 +772,8 @@ async function loadHistory() {
                     </div>
                 </div>`;
         }
+        // Refresh left minimap after history loaded
+        renderMinimap();
     } catch (e) {
         console.error("Failed to load chat history:", e);
     }
@@ -858,7 +858,7 @@ async function send() {
     SideTracker.track(userBubbleRow);
 
     // Refresh left minimap after user message inserted
-    renderVsCodeMinimap();
+    renderMinimap();
 
     // loading tips
     const loadingTextSpan = loading.querySelector("span");
@@ -1217,7 +1217,7 @@ function finalizeAiBubble(ctx) {
     const notebookBar = createNotebookBar({ compressed: false });
     ctx.aiBubbleDiv.parentElement.appendChild(notebookBar);
     // Refresh left minimap after AI streaming finished
-    renderVsCodeMinimap();
+    renderMinimap();
 }
 
 // ==================== FORK SIDE CORE PIPELINE ====================
@@ -2375,7 +2375,7 @@ async function newChat() {
                 </div>`;
             get_ctx_usage(); // Reset context calculation
             // Refresh left minimap after chat reset
-            renderVsCodeMinimap();
+            renderMinimap();
         } catch (e) {
             console.error("Failed to clear conversation:", e);
         }
@@ -3685,7 +3685,7 @@ let minimapScrollStartTop = 0;
 /**
  * Render pseudo-code lines and structure on HTML5 Canvas
  */
-function renderVsCodeMinimap() {
+function renderMinimap() {
     if (!minimapCanvas || !chatBox || !minimapContainer) return;
 
     // Check if element is currently hidden via CSS (e.g. on small screen)
@@ -3695,12 +3695,8 @@ function renderVsCodeMinimap() {
     const clientHeight = chatBox.clientHeight;
     const rect = minimapViewport.getBoundingClientRect();
 
-    // Hide if content is too short to scroll
-    if (totalHeight <= clientHeight || rect.height <= 0) {
-        minimapContainer.style.opacity = "0";
-        minimapContainer.style.pointerEvents = "none";
-        return;
-    }
+    // Ensure minimap remains visible even with short content
+    if (rect.height <= 0) return;
     minimapContainer.style.opacity = "1";
     minimapContainer.style.pointerEvents = "auto";
 
@@ -3713,7 +3709,9 @@ function renderVsCodeMinimap() {
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, rect.width, rect.height);
 
-    const ratio = rect.height / totalHeight;
+    // Calculate vertical ratio safely (avoids exploding scale when totalHeight < clientHeight)
+    const effectiveTotal = Math.max(totalHeight, clientHeight);
+    const ratio = rect.height / effectiveTotal;
     const isDark = document.documentElement.classList.contains("dark");
 
     // Scan all message rows in the chat container
@@ -3787,6 +3785,13 @@ function syncMinimapSlider() {
     const trackHeight = minimapViewport.clientHeight;
     if (totalHeight <= 0 || trackHeight <= 0) return;
 
+    // If chat content fits in a single screen, slider covers the entire track
+    if (totalHeight <= clientHeight) {
+        minimapSlider.style.height = `${trackHeight}px`;
+        minimapSlider.style.transform = `translateY(0px)`;
+        return;
+    }
+
     const ratio = trackHeight / totalHeight;
     const sliderHeight = Math.max(24, clientHeight * ratio);
     const sliderTop = chatBox.scrollTop * ratio;
@@ -3835,6 +3840,6 @@ window.addEventListener("mouseup", () => {
 // Sync slider position on scroll and resize
 chatBox?.addEventListener("scroll", syncMinimapSlider, { passive: true });
 window.addEventListener("resize", () => {
-    renderVsCodeMinimap();
+    renderMinimap();
 });
 
