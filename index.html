@@ -417,45 +417,59 @@
             </button>
         </div>
     </header>
-    <!-- ========================================================================== -->
-    <!-- LEFT MINIMAP CONTAINER                                       -->
-    <!-- ========================================================================== -->
-    <div id="chat-minimap"
-        class="hidden xl:flex fixed left-4 top-20 bottom-24 w-24 z-30 flex-col select-none rounded-2xl bg-white/70 dark:bg-[#161514]/70 backdrop-blur-xl border border-gray-200/80 dark:border-[#282726] shadow-xl overflow-hidden transition-all duration-300">
-        <div id="minimap-viewport" class="relative w-full flex-1 overflow-hidden cursor-pointer">
-            <!-- Canvas layer for rendering micro-lines and code structures -->
-            <canvas id="minimap-canvas" class="w-full h-full block"></canvas>
 
-            <!-- Draggable lens slider -->
-            <div id="minimap-slider"
-                class="absolute left-0 w-full bg-black/15 dark:bg-white/10 hover:bg-black/25 dark:hover:bg-white/20 border-y border-black/10 dark:border-white/15 cursor-grab active:cursor-grabbing transition-colors pointer-events-auto">
-            </div>
-        </div>
-    </div>
+    <!-- ========================================================================== -->
+    <!-- MAIN WORKSPACE (ANCHORED TO CHAT CONTAINER)                                -->
+    <!-- ========================================================================== -->
+    <div id="app-workspace" class="flex-1 min-h-0 w-full overflow-hidden relative">
 
-    <main id="chat-box" class="p-4 space-y-6 max-w-4xl mx-auto w-full">
-        <div class="message-row flex justify-start items-start gap-3 mb-8">
-            <div
-                class="ai-avatar-node w-12 h-12 rounded-full border border-gray-200 dark:border-gray-700/80 flex items-center justify-center shrink-0 shadow-xs select-none overflow-hidden">
-                <div
-                    class="w-full h-full bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300 flex items-center justify-center">
-                    <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round"
-                            d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-                    </svg>
+        <!-- Centered column anchor (matches footer width exactly) -->
+        <div class="max-w-4xl mx-auto h-full relative flex flex-col px-4">
+
+            <!-- 1. Left Minimap: Attached directly to the left flank of the chat box -->
+            <div id="chat-minimap"
+                class="hidden xl:flex absolute -left-24 top-4 bottom-6 w-20 flex-col select-none rounded-xl bg-black/[0.02] dark:bg-white/[0.02] hover:bg-black/[0.04] dark:hover:bg-white/[0.04] border border-black/5 dark:border-white/5 backdrop-blur-xs transition-colors duration-200">
+                <div id="minimap-viewport" class="relative w-full flex-1 overflow-hidden cursor-pointer">
+                    <!-- Canvas layer for rendering micro-lines and code structures -->
+                    <canvas id="minimap-canvas" class="w-full h-full block"></canvas>
+
+                    <!-- Draggable lens slider -->
+                    <div id="minimap-slider"
+                        class="absolute left-0 w-full rounded-md bg-black/10 dark:bg-white/10 hover:bg-black/20 dark:hover:bg-white/15 border border-black/10 dark:border-white/15 cursor-grab active:cursor-grabbing transition-colors pointer-events-auto">
+                    </div>
                 </div>
             </div>
-            <div class="ai-bubble p-4 rounded-2xl max-w-[85%] markdown-body">Hello!</div>
-        </div>
-    </main>
 
-    <div id="ai-loading-template"
-        class="hidden flex justify-start items-center gap-3 px-4 max-w-4xl mx-auto w-full mb-6">
-        <div class="ai-bubble p-4 rounded-2xl text-sm italic opacity-70 flex items-center gap-2">
-            <div class="w-3.5 h-3.5 border-2 border-[#0b57d0] border-t-transparent rounded-full animate-spin"></div>
-            <span>Thinking...</span>
+            <!-- 2. Main chat conversation box -->
+            <main id="chat-box" class="flex-1 min-h-0 relative py-4 space-y-6 w-full overflow-y-auto">
+                <div class="message-row flex justify-start items-start gap-3 mb-8">
+                    <div
+                        class="ai-avatar-node w-12 h-12 rounded-full border border-gray-200 dark:border-gray-700/80 flex items-center justify-center shrink-0 shadow-xs select-none overflow-hidden">
+                        <div
+                            class="w-full h-full bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300 flex items-center justify-center">
+                            <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round"
+                                    d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="ai-bubble p-4 rounded-2xl max-w-[85%] markdown-body">Hello!</div>
+                </div>
+            </main>
+
+            <!-- Loading indicator -->
+            <div id="ai-loading-template" class="hidden flex justify-start items-center gap-3 w-full mb-6 shrink-0">
+                <div class="ai-bubble p-4 rounded-2xl text-sm italic opacity-70 flex items-center gap-2">
+                    <div class="w-3.5 h-3.5 border-2 border-[#0b57d0] border-t-transparent rounded-full animate-spin">
+                    </div>
+                    <span>Thinking...</span>
+                </div>
+            </div>
+
         </div>
+
     </div>
+
     <footer>
         <div class="max-w-4xl mx-auto px-4 py-3">
             <div class="flex justify-end mb-1.5">
