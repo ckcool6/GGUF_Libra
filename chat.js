@@ -122,8 +122,7 @@ function formatUserText(str) {
 }
 
 // AI Markdown rendering with XSS sanitization
-function safeMarkdownParse(content) {
-    const rawHtml = marked.parse(content);
+function sanitizeAndWrapHtml(rawHtml) {
     let cleanHtml = DOMPurify.sanitize(rawHtml, {
         ADD_TAGS: ["use", "path", "svg"], // Allow KaTeX / Math SVG tags
         ADD_ATTR: ["target", "allow"],
@@ -143,6 +142,54 @@ function safeMarkdownParse(content) {
     }
 
     return cleanHtml;
+}
+
+// AI Markdown rendering with XSS sanitization
+function safeMarkdownParse(content) {
+    return sanitizeAndWrapHtml(marked.parse(content));
+}
+
+function renderStreamIncremental(containerEl, markdownText) {
+    try {
+        const tokens = marked.lexer(markdownText);
+        const renderTokens = tokens.filter((t) => t.type !== "space");
+
+        for (let i = 0; i < renderTokens.length; i++) {
+            const token = renderTokens[i];
+            let blockEl = containerEl.children[i];
+
+            if (blockEl && blockEl.classList.contains("md-block") && blockEl.dataset.raw === token.raw) {
+                continue;
+            }
+
+            if (!blockEl || !blockEl.classList.contains("md-block")) {
+                blockEl = document.createElement("div");
+                blockEl.className = "md-block";
+                if (containerEl.children[i]) {
+                    containerEl.replaceChild(blockEl, containerEl.children[i]);
+                } else {
+                    containerEl.appendChild(blockEl);
+                }
+            }
+
+            const subTokens = [token];
+            subTokens.links = tokens.links || {};
+            const cleanHtml = sanitizeAndWrapHtml(marked.parser(subTokens));
+
+            blockEl.dataset.raw = token.raw;
+            blockEl.innerHTML = cleanHtml;
+            blockEl.classList.toggle("hidden", cleanHtml.trim() === "");
+
+            blockEl.querySelectorAll("pre code").forEach((el) => hljs.highlightElement(el));
+        }
+
+        while (containerEl.children.length > renderTokens.length) {
+            containerEl.lastElementChild.remove();
+        }
+    } catch (_) {
+        containerEl.innerHTML = safeMarkdownParse(markdownText);
+        containerEl.querySelectorAll("pre code").forEach((el) => hljs.highlightElement(el));
+    }
 }
 
 // Smart scroll: Auto-scroll only when user is near the bottom
@@ -1086,13 +1133,7 @@ async function handleStreamResponse(response) {
                     const streamMarkdown = fixUnclosedCodeBlocks(
                         ctx.displayedText,
                     );
-                    ctx.aiBubbleDiv.innerHTML =
-                        safeMarkdownParse(streamMarkdown);
-
-                    // Re-highlight code blocks inside the current bubble after each frame
-                    ctx.aiBubbleDiv
-                        .querySelectorAll("pre code")
-                        .forEach((el) => hljs.highlightElement(el));
+                    renderStreamIncremental(ctx.aiBubbleDiv, streamMarkdown);
 
                     updateStreamingSpeed(
                         ctx.currentBubbleId,

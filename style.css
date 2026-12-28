@@ -172,6 +172,14 @@ footer {
     margin-bottom: 0;
 }
 
+.ai-bubble .md-block {
+    margin-bottom: 0.85rem;
+}
+
+.ai-bubble .md-block:last-child {
+    margin-bottom: 0;
+}
+
 #chat-box .ai-bubble p,
 #chat-box .ai-bubble li {
     font-size: 1rem;
