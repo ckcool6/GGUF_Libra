@@ -1155,3 +1155,23 @@ body.has-wallpaper #chat-box .ai-bubble.merge-context-card {
     background-color: rgba(34, 21, 38, 0.68) !important;
     border-color: rgba(206, 93, 151, 0.35) !important;
 }
+
+/* ========================================================================== */
+/* LEFT MINIMAP (WALLPAPER & FLAT GLASSMORPHISM)                              */
+/* ========================================================================== */
+
+body.has-wallpaper #chat-minimap {
+    background-color: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(24px) saturate(125%);
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+}
+
+.dark-mode-active.has-wallpaper #chat-minimap {
+    background-color: rgba(22, 21, 20, 0.68);
+    backdrop-filter: blur(24px) saturate(125%);
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+}

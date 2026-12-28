@@ -762,6 +762,8 @@ async function loadHistory() {
             attachCodeCopyButtons(chatBox);
             chatBox.querySelectorAll(".ai-bubble, .user-bubble").forEach((el) => {
                 twemoji.parse(el, { folder: "svg", ext: ".svg" });
+                // Refresh left minimap after history loaded
+                renderVsCodeMinimap();
             });
         } else {
             chatBox.innerHTML = `
@@ -854,6 +856,9 @@ async function send() {
     chatBox.insertAdjacentHTML("beforeend", userBubbleHtml);
     const userBubbleRow = chatBox.lastElementChild;
     SideTracker.track(userBubbleRow);
+
+    // Refresh left minimap after user message inserted
+    renderVsCodeMinimap();
 
     // loading tips
     const loadingTextSpan = loading.querySelector("span");
@@ -1211,6 +1216,8 @@ function finalizeAiBubble(ctx) {
     // Append Notebook floating control bar at the bottom
     const notebookBar = createNotebookBar({ compressed: false });
     ctx.aiBubbleDiv.parentElement.appendChild(notebookBar);
+    // Refresh left minimap after AI streaming finished
+    renderVsCodeMinimap();
 }
 
 // ==================== FORK SIDE CORE PIPELINE ====================
@@ -2367,6 +2374,8 @@ async function newChat() {
                     </div>
                 </div>`;
             get_ctx_usage(); // Reset context calculation
+            // Refresh left minimap after chat reset
+            renderVsCodeMinimap();
         } catch (e) {
             console.error("Failed to clear conversation:", e);
         }
@@ -3661,3 +3670,171 @@ function initLifeline() {
 }
 
 initLifeline();
+
+// ==================== LEFT MINIMAP ENGINE ====================
+
+const minimapContainer = document.getElementById("chat-minimap");
+const minimapViewport = document.getElementById("minimap-viewport");
+const minimapCanvas = document.getElementById("minimap-canvas");
+const minimapSlider = document.getElementById("minimap-slider");
+
+let isDraggingMinimap = false;
+let minimapDragStartY = 0;
+let minimapScrollStartTop = 0;
+
+/**
+ * Render pseudo-code lines and structure on HTML5 Canvas
+ */
+function renderVsCodeMinimap() {
+    if (!minimapCanvas || !chatBox || !minimapContainer) return;
+
+    // Check if element is currently hidden via CSS (e.g. on small screen)
+    if (window.getComputedStyle(minimapContainer).display === "none") return;
+
+    const totalHeight = chatBox.scrollHeight;
+    const clientHeight = chatBox.clientHeight;
+    const rect = minimapViewport.getBoundingClientRect();
+
+    // Hide if content is too short to scroll
+    if (totalHeight <= clientHeight || rect.height <= 0) {
+        minimapContainer.style.opacity = "0";
+        minimapContainer.style.pointerEvents = "none";
+        return;
+    }
+    minimapContainer.style.opacity = "1";
+    minimapContainer.style.pointerEvents = "auto";
+
+    // Handle high DPI displays to avoid blurriness
+    const dpr = window.devicePixelRatio || 1;
+    minimapCanvas.width = rect.width * dpr;
+    minimapCanvas.height = rect.height * dpr;
+
+    const ctx = minimapCanvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+
+    const ratio = rect.height / totalHeight;
+    const isDark = document.documentElement.classList.contains("dark");
+
+    // Scan all message rows in the chat container
+    const rows = chatBox.querySelectorAll(".message-row");
+    rows.forEach((row) => {
+        const rowTop = row.offsetTop * ratio;
+        const rowHeight = Math.max(3, row.offsetHeight * ratio);
+        const isUser = Boolean(row.querySelector(".user-bubble"));
+        const isSummary = Boolean(row.querySelector(".summary-box"));
+        const isMerge = Boolean(row.querySelector(".merge-context-card"));
+        const isDiscarded = row.classList.contains("is-discarded");
+
+        // 1. Draw bubble background silhouette
+        ctx.fillStyle = isDark ? "rgba(255, 255, 255, 0.04)" : "rgba(0, 0, 0, 0.03)";
+        if (isUser) {
+            ctx.fillStyle = isDark ? "rgba(32, 94, 166, 0.18)" : "rgba(32, 94, 166, 0.08)";
+        } else if (isSummary) {
+            ctx.fillStyle = isDark ? "rgba(208, 162, 21, 0.18)" : "rgba(208, 162, 21, 0.1)";
+        } else if (isMerge) {
+            ctx.fillStyle = isDark ? "rgba(206, 93, 151, 0.18)" : "rgba(206, 93, 151, 0.1)";
+        }
+        ctx.fillRect(4, rowTop, rect.width - 8, rowHeight);
+
+        // 2. Determine semantic color for micro text lines (Flexoki palette)
+        let strokeColor = isDark ? "#CECDC3" : "#282726";
+        if (isDiscarded) strokeColor = "#6F6E69";
+        else if (isUser) strokeColor = "#205EA6";
+        else if (isSummary) strokeColor = "#D0A215";
+        else if (isMerge) strokeColor = "#CE5D97";
+
+        ctx.fillStyle = strokeColor;
+
+        // 3. Render code blocks or text pseudo-lines
+        const preElements = row.querySelectorAll("pre");
+        if (preElements.length > 0) {
+            preElements.forEach((pre) => {
+                const preTop = pre.offsetTop * ratio;
+                const preHeight = Math.max(4, pre.offsetHeight * ratio);
+
+                // Code block dark background
+                ctx.fillStyle = isDark ? "#1e1f22" : "#e5e7eb";
+                ctx.fillRect(7, preTop, rect.width - 14, preHeight);
+
+                // Micro syntax lines inside code block
+                ctx.fillStyle = strokeColor;
+                for (let y = preTop + 1.5; y < preTop + preHeight - 1; y += 3) {
+                    const lineWidth = (rect.width - 18) * (0.35 + Math.random() * 0.55);
+                    ctx.fillRect(9, y, lineWidth, 1.2);
+                }
+            });
+        } else {
+            // Regular text paragraph micro-lines
+            const lineSpacing = 2.8;
+            for (let y = rowTop + 2; y < rowTop + rowHeight - 2; y += lineSpacing) {
+                const lineWidth = (rect.width - 16) * (0.45 + Math.random() * 0.5);
+                ctx.fillRect(8, y, lineWidth, 1.2);
+            }
+        }
+    });
+
+    syncMinimapSlider();
+}
+
+/**
+ * Synchronize viewport lens slider position and height
+ */
+function syncMinimapSlider() {
+    if (!minimapSlider || !chatBox || !minimapViewport) return;
+    const totalHeight = chatBox.scrollHeight;
+    const clientHeight = chatBox.clientHeight;
+    const trackHeight = minimapViewport.clientHeight;
+    if (totalHeight <= 0 || trackHeight <= 0) return;
+
+    const ratio = trackHeight / totalHeight;
+    const sliderHeight = Math.max(24, clientHeight * ratio);
+    const sliderTop = chatBox.scrollTop * ratio;
+
+    minimapSlider.style.height = `${sliderHeight}px`;
+    minimapSlider.style.transform = `translateY(${sliderTop}px)`;
+}
+
+// ---------------- Interaction: Click to jump & Drag to scroll ----------------
+
+// Click on minimap track to smoothly jump viewport
+minimapViewport?.addEventListener("click", (e) => {
+    if (e.target === minimapSlider) return;
+    const rect = minimapViewport.getBoundingClientRect();
+    const clickY = e.clientY - rect.top;
+    const ratio = minimapViewport.clientHeight / chatBox.scrollHeight;
+
+    chatBox.scrollTo({
+        top: clickY / ratio - chatBox.clientHeight / 2,
+        behavior: "smooth",
+    });
+});
+
+// Dragging lens slider (Native VS Code dragging mechanics)
+minimapSlider?.addEventListener("mousedown", (e) => {
+    isDraggingMinimap = true;
+    minimapDragStartY = e.clientY;
+    minimapScrollStartTop = chatBox.scrollTop;
+    document.body.style.userSelect = "none";
+});
+
+window.addEventListener("mousemove", (e) => {
+    if (!isDraggingMinimap) return;
+    const deltaY = e.clientY - minimapDragStartY;
+    const ratio = minimapViewport.clientHeight / chatBox.scrollHeight;
+    chatBox.scrollTop = minimapScrollStartTop + deltaY / ratio;
+});
+
+window.addEventListener("mouseup", () => {
+    if (isDraggingMinimap) {
+        isDraggingMinimap = false;
+        document.body.style.userSelect = "";
+    }
+});
+
+// Sync slider position on scroll and resize
+chatBox?.addEventListener("scroll", syncMinimapSlider, { passive: true });
+window.addEventListener("resize", () => {
+    renderVsCodeMinimap();
+});
+
