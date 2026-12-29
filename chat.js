@@ -3722,7 +3722,6 @@ initLifeline();
 
 const minimapContainer = document.getElementById("chat-minimap");
 const minimapViewport = document.getElementById("minimap-viewport");
-const minimapTrack = document.getElementById("minimap-track");
 const minimapCanvas = document.getElementById("minimap-canvas");
 const minimapSlider = document.getElementById("minimap-slider");
 
@@ -3780,7 +3779,6 @@ function renderMinimap() {
     minimapCanvas.style.height = `${canvasLogicalHeight}px`;
     minimapCanvas.style.willChange = "transform";
 
-    if (minimapTrack) minimapTrack.style.transform = "none";
     if (minimapSlider) {
         minimapSlider.style.top = "0px";
         minimapSlider.style.zIndex = "10";
