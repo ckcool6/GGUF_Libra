@@ -4,7 +4,7 @@
  */
 
 /**
- * search.js - Standalone Web Search Module (UI & Citation Renderer)
+ * search-web.js - Standalone Web Search Module (UI & Citation Renderer)
  */
 
 let currentSearchSources = [];

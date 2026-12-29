@@ -22,7 +22,7 @@ import {
     linkifyCitations,
     loadSearchSettings,
     saveSearchSettings,
-} from "./search.js";
+} from "./search-web.js";
 
 
 //=====================================icons===================================================
