@@ -3841,53 +3841,46 @@ function renderMinimap() {
         }
 
         const textRegions = [];
-        let textLength = 0;
-        let approxLines = 0;
-        const hasStructuredBlocks = preBlocks.length > 0 || tableBlocks.length > 0;
-
-        if (!hasStructuredBlocks) {
-            textLength = bubble.textContent.trim().length;
-            approxLines = Math.max(1, Math.min(Math.round(bubbleRect.height / 24), Math.ceil(textLength / 28)));
-        } else {
-            // Collect visible text bounding boxes outside <pre> and <table> blocks
-            const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, {
-                acceptNode(node) {
-                    if (!node.nodeValue || !node.nodeValue.trim()) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-                    const parent = node.parentElement;
-                    if (!parent || parent.closest("pre, table, .code-copy-btn, .katex-mathml, script, style")) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-                    return NodeFilter.FILTER_ACCEPT;
-                },
-            });
-
-            const rawRects = [];
-            const range = document.createRange();
-            let textNode;
-            while ((textNode = walker.nextNode())) {
-                range.selectNodeContents(textNode);
-                const r = range.getBoundingClientRect();
-                if (r.height > 0 && r.width > 0) {
-                    rawRects.push({
-                        top: (r.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
-                        bottom: (r.bottom - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
-                    });
+        // Collect visible text bounding boxes outside <pre> and <table> blocks for all bubbles
+        const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, {
+            acceptNode(node) {
+                if (!node.nodeValue || !node.nodeValue.trim()) {
+                    return NodeFilter.FILTER_REJECT;
                 }
+                const parent = node.parentElement;
+                if (!parent || parent.closest("pre, table, .code-copy-btn, .katex-mathml, script, style")) {
+                    return NodeFilter.FILTER_REJECT;
+                }
+                return NodeFilter.FILTER_ACCEPT;
+            },
+        });
+
+        const rawRects = [];
+        const range = document.createRange();
+        let textNode;
+        while ((textNode = walker.nextNode())) {
+            range.selectNodeContents(textNode);
+            const r = range.getBoundingClientRect();
+            if (r.height > 0 && r.width > 0) {
+                rawRects.push({
+                    top: (r.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
+                    bottom: (r.bottom - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
+                    width: r.width * MINIMAP_SCALE,
+                });
             }
-
-            // Merge overlapping or adjacent inline text rects into paragraph regions
-            rawRects.sort((a, b) => a.top - b.top);
-            rawRects.forEach((r) => {
-                const last = textRegions[textRegions.length - 1];
-                if (last && r.top <= last.bottom + 1.5) {
-                    last.bottom = Math.max(last.bottom, r.bottom);
-                } else {
-                    textRegions.push({ top: r.top, bottom: r.bottom });
-                }
-            });
         }
+
+        // Merge overlapping or adjacent inline text rects into paragraph regions
+        rawRects.sort((a, b) => a.top - b.top);
+        rawRects.forEach((r) => {
+            const last = textRegions[textRegions.length - 1];
+            if (last && r.top <= last.bottom + 1.5) {
+                last.bottom = Math.max(last.bottom, r.bottom);
+                last.width = Math.min(canvasLogicalWidth - 16, (last.width || 0) + r.width);
+            } else {
+                textRegions.push({ top: r.top, bottom: r.bottom, width: r.width });
+            }
+        });
 
         let summary = null;
         const summaryBox = row.querySelector(".summary-box");
@@ -3901,7 +3894,7 @@ function renderMinimap() {
             }
         }
 
-        items.push({ rowIndex, type, isSide, top, height, preBlocks, tableBlocks, textRegions, textLength, approxLines, summary });
+        items.push({ rowIndex, type, isSide, top, height, preBlocks, tableBlocks, textRegions, summary });
     });
 
     const isDark = document.documentElement.classList.contains("dark");
@@ -3986,107 +3979,92 @@ function drawMinimap(ctx, canvasWidth, isDark, items) {
         ctx.fillStyle = colors.bg;
         drawRoundedBox(4, item.top, canvasWidth - 8, item.height, 3);
 
-        // 2. Draw code blocks, tables, and non-block pseudo-text lines
+        // 2. Draw regular text regions, code blocks, and tables
         ctx.fillStyle = colors.stroke;
-        if (item.preBlocks.length > 0 || item.tableBlocks.length > 0) {
-            // Draw regular text regions outside code blocks and tables
-            item.textRegions.forEach((region, regIndex) => {
-                const regHeight = region.bottom - region.top;
-                if (regHeight < 5.5) {
-                    const rand = minimapPseudoRandom(item.rowIndex * 89 + regIndex * 17);
-                    const lineWidth = (canvasWidth - 16) * (0.4 + rand * 0.45);
-                    ctx.fillRect(8, region.top + regHeight / 2 - 0.75, lineWidth, 1.5);
-                } else {
-                    let lineIdx = 0;
-                    for (let y = region.top + 1.5; y < region.bottom - 1; y += 3.5) {
-                        const isLast = y + 3.5 >= region.bottom - 1;
-                        const rand = minimapPseudoRandom(item.rowIndex * 89 + regIndex * 29 + lineIdx++);
-                        const widthFactor = isLast ? 0.3 + rand * 0.3 : 0.5 + rand * 0.45;
-                        ctx.fillRect(8, y, (canvasWidth - 16) * widthFactor, 1.5);
-                    }
-                }
-            });
 
-            // Draw code blocks
-            item.preBlocks.forEach((pre, preIndex) => {
-                ctx.fillStyle = isDark ? "#1e1f22" : "#e5e7eb";
-                drawRoundedBox(6, pre.top, canvasWidth - 12, pre.height, 2);
+        // Draw regular text regions
+        item.textRegions.forEach((region, regIndex) => {
+            const regHeight = region.bottom - region.top;
+            const maxLineW = canvasWidth - 16;
+
+            if (regHeight < 5.5) {
+                const lineWidth = Math.max(8, Math.min(maxLineW, region.width || maxLineW * 0.5));
+                ctx.fillRect(8, region.top + regHeight / 2 - 0.75, lineWidth, 1.5);
+            } else {
+                let lineIdx = 0;
+                for (let y = region.top + 1.5; y < region.bottom - 1; y += 3.5) {
+                    const isLast = y + 3.5 >= region.bottom - 1;
+                    const rand = minimapPseudoRandom(item.rowIndex * 89 + regIndex * 29 + lineIdx++);
+                    const widthFactor = isLast ? 0.3 + rand * 0.3 : 0.5 + rand * 0.45;
+                    ctx.fillRect(8, y, maxLineW * widthFactor, 1.5);
+                }
+            }
+        });
+
+        // Draw code blocks
+        item.preBlocks.forEach((pre, preIndex) => {
+            ctx.fillStyle = isDark ? "#1e1f22" : "#e5e7eb";
+            drawRoundedBox(6, pre.top, canvasWidth - 12, pre.height, 2);
+
+            ctx.fillStyle = colors.stroke;
+            let lineIdx = 0;
+            for (let y = pre.top + 2; y < pre.top + pre.height - 1.5; y += 3.2) {
+                const rand = minimapPseudoRandom(item.rowIndex * 100 + preIndex * 31 + lineIdx++);
+                const lineWidth = (canvasWidth - 16) * (0.35 + rand * 0.55);
+                ctx.fillRect(8, y, lineWidth, 1.5);
+            }
+        });
+
+        // Draw tables with border, header divider, and segmented cell dashes (保持原有表格绘制不变)
+        item.tableBlocks.forEach((table, tableIndex) => {
+            const isDiscarded = item.type === "discarded";
+            const borderColor = isDiscarded
+                ? (isDark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.08)")
+                : (isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.14)");
+
+            ctx.fillStyle = isDiscarded
+                ? palette.discarded.bg
+                : (isDark ? "rgba(255, 255, 255, 0.035)" : "rgba(0, 0, 0, 0.025)");
+            drawRoundedBox(6, table.top, canvasWidth - 12, table.height, 2);
+
+            ctx.strokeStyle = borderColor;
+            ctx.lineWidth = 0.8;
+            strokeRoundedBox(6, table.top, canvasWidth - 12, table.height, 2);
+
+            const colGap = 2;
+            const usableWidth = canvasWidth - 16;
+
+            table.rows.forEach((row, rIdx) => {
+                const cols = row.cols;
+                const cellWidth = (usableWidth - colGap * (cols - 1)) / cols;
 
                 ctx.fillStyle = colors.stroke;
-                let lineIdx = 0;
-                for (let y = pre.top + 2; y < pre.top + pre.height - 1.5; y += 3.2) {
-                    const rand = minimapPseudoRandom(item.rowIndex * 100 + preIndex * 31 + lineIdx++);
-                    const lineWidth = (canvasWidth - 16) * (0.35 + rand * 0.55);
-                    ctx.fillRect(8, y, lineWidth, 1.5);
-                }
-            });
-
-            // Draw tables with border, header divider, and segmented cell dashes
-            item.tableBlocks.forEach((table, tableIndex) => {
-                const isDiscarded = item.type === "discarded";
-                const borderColor = isDiscarded
-                    ? (isDark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.08)")
-                    : (isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(0, 0, 0, 0.14)");
-
-                ctx.fillStyle = isDiscarded
-                    ? palette.discarded.bg
-                    : (isDark ? "rgba(255, 255, 255, 0.035)" : "rgba(0, 0, 0, 0.025)");
-                drawRoundedBox(6, table.top, canvasWidth - 12, table.height, 2);
-
-                ctx.strokeStyle = borderColor;
-                ctx.lineWidth = 0.8;
-                strokeRoundedBox(6, table.top, canvasWidth - 12, table.height, 2);
-
-                const colGap = 2;
-                const usableWidth = canvasWidth - 16;
-
-                table.rows.forEach((row, rIdx) => {
-                    const cols = row.cols;
-                    const cellWidth = (usableWidth - colGap * (cols - 1)) / cols;
-
-                    ctx.fillStyle = colors.stroke;
-                    if (row.height < 9.5) {
-                        const y = row.top + row.height / 2 - 0.75;
+                if (row.height < 9.5) {
+                    const y = row.top + row.height / 2 - 0.75;
+                    for (let c = 0; c < cols; c++) {
+                        const rand = minimapPseudoRandom(item.rowIndex * 113 + tableIndex * 37 + rIdx * 19 + c * 7);
+                        const dashWidth = Math.max(3, cellWidth * (row.isHeader ? 0.6 + rand * 0.3 : 0.45 + rand * 0.45));
+                        ctx.fillRect(8 + c * (cellWidth + colGap), y, dashWidth, row.isHeader ? 1.8 : 1.4);
+                    }
+                } else {
+                    let lineIdx = 0;
+                    for (let y = row.top + 2.2; y < row.top + row.height - 2; y += 3.2) {
                         for (let c = 0; c < cols; c++) {
-                            const rand = minimapPseudoRandom(item.rowIndex * 113 + tableIndex * 37 + rIdx * 19 + c * 7);
-                            const dashWidth = Math.max(3, cellWidth * (row.isHeader ? 0.6 + rand * 0.3 : 0.45 + rand * 0.45));
+                            const rand = minimapPseudoRandom(item.rowIndex * 113 + tableIndex * 37 + rIdx * 19 + lineIdx * 11 + c * 7);
+                            const dashWidth = Math.max(3, cellWidth * (0.45 + rand * 0.45));
                             ctx.fillRect(8 + c * (cellWidth + colGap), y, dashWidth, row.isHeader ? 1.8 : 1.4);
                         }
-                    } else {
-                        let lineIdx = 0;
-                        for (let y = row.top + 2.2; y < row.top + row.height - 2; y += 3.2) {
-                            for (let c = 0; c < cols; c++) {
-                                const rand = minimapPseudoRandom(item.rowIndex * 113 + tableIndex * 37 + rIdx * 19 + lineIdx * 11 + c * 7);
-                                const dashWidth = Math.max(3, cellWidth * (0.45 + rand * 0.45));
-                                ctx.fillRect(8 + c * (cellWidth + colGap), y, dashWidth, row.isHeader ? 1.8 : 1.4);
-                            }
-                            lineIdx++;
-                        }
+                        lineIdx++;
                     }
+                }
 
-                    // Draw thin divider under the table header row
-                    if (row.isHeader && rIdx < table.rows.length - 1) {
-                        ctx.fillStyle = borderColor;
-                        ctx.fillRect(6, row.top + row.height, canvasWidth - 12, 0.8);
-                    }
-                });
+                // Draw thin divider under the table header row
+                if (row.isHeader && rIdx < table.rows.length - 1) {
+                    ctx.fillStyle = borderColor;
+                    ctx.fillRect(6, row.top + row.height, canvasWidth - 12, 0.8);
+                }
             });
-        } else if (item.approxLines === 1) {
-            const shortWidth = Math.min(canvasWidth - 16, Math.max(12, item.textLength * 6));
-            ctx.fillRect(8, item.top + item.height / 2 - 0.8, shortWidth, 1.6);
-        } else {
-            const lineGap = Math.min(4.2, (item.height - 4) / item.approxLines);
-            let currentY = item.top + 2.5;
-
-            for (let i = 0; i < item.approxLines; i++) {
-                if (currentY >= item.top + item.height - 2) break;
-                const isLastLine = i === item.approxLines - 1;
-                const rand = minimapPseudoRandom(item.rowIndex * 97 + i * 13);
-                const widthFactor = isLastLine ? 0.3 + rand * 0.3 : 0.5 + rand * 0.45;
-                ctx.fillRect(8, currentY, (canvasWidth - 16) * widthFactor, 1.5);
-                currentY += Math.max(3, lineGap);
-            }
-        }
+        });
 
         // 3. Draw summary box if present
         if (item.summary) {
