@@ -3748,12 +3748,10 @@ function getMinimapSliderHeight(totalHeight, clientHeight, viewportHeight) {
 }
 
 /**
- * Render pseudo-code lines and structure on HTML5 Canvas using a fixed scale
+ * Prepare & Measure: Initialize high-DPI canvas, collect DOM layout metrics, and sync slider
  */
 function renderMinimap() {
     if (!minimapCanvas || !chatBox || !minimapContainer || !minimapViewport) return;
-
-    // Skip rendering if hidden on smaller viewports
     if (window.getComputedStyle(minimapContainer).display === "none") return;
 
     const totalHeight = chatBox.scrollHeight;
@@ -3763,23 +3761,19 @@ function renderMinimap() {
     minimapContainer.style.opacity = "1";
     minimapContainer.style.pointerEvents = "auto";
 
-    // Fixed scaling: canvas grows proportionally with full conversation height
+    // Compute logical canvas dimensions and adapt for high-DPI displays
     const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
     const canvasLogicalHeight = Math.max(viewportRect.height, contentMinimapHeight);
     const canvasLogicalWidth = viewportRect.width;
-
-    // Handle high DPI displays for crisp micro-lines
     const dpr = window.devicePixelRatio || 1;
+
     minimapCanvas.width = Math.round(canvasLogicalWidth * dpr);
     minimapCanvas.height = Math.round(canvasLogicalHeight * dpr);
     minimapCanvas.style.width = `${canvasLogicalWidth}px`;
     minimapCanvas.style.height = `${canvasLogicalHeight}px`;
     minimapCanvas.style.willChange = "transform";
 
-    // Ensure slider stays anchored to top-left regardless of HTML wrapper structure
-    if (minimapTrack) {
-        minimapTrack.style.transform = "none";
-    }
+    if (minimapTrack) minimapTrack.style.transform = "none";
     if (minimapSlider) {
         minimapSlider.style.top = "0px";
         minimapSlider.style.zIndex = "10";
@@ -3790,11 +3784,86 @@ function renderMinimap() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, canvasLogicalWidth, canvasLogicalHeight);
 
-    const isDark = document.documentElement.classList.contains("dark");
+    // Scan DOM to extract pure geometry and semantic type for each message row
     const chatBoxRect = chatBox.getBoundingClientRect();
     const chatScrollTop = chatBox.scrollTop;
+    const items = [];
 
-    // Helper to draw rounded silhouette boxes safely
+    chatBox.querySelectorAll(".message-row").forEach((row, rowIndex) => {
+        const bubble = row.querySelector(".user-bubble, .ai-bubble");
+        if (!bubble) return;
+
+        const bubbleRect = bubble.getBoundingClientRect();
+        if (bubbleRect.height <= 0) return;
+
+        const top = (bubbleRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE;
+        const height = Math.max(7, bubbleRect.height * MINIMAP_SCALE);
+
+        let type = "ai";
+        if (row.classList.contains("is-discarded")) type = "discarded";
+        else if (row.querySelector(".user-bubble")) type = "user";
+        else if (row.querySelector(".merge-context-card")) type = "merge";
+
+        const preBlocks = [];
+        const preElements = bubble.querySelectorAll("pre");
+        if (preElements.length > 0) {
+            preElements.forEach((pre) => {
+                const preRect = pre.getBoundingClientRect();
+                preBlocks.push({
+                    top: (preRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
+                    height: Math.max(5, preRect.height * MINIMAP_SCALE),
+                });
+            });
+        }
+
+        const textLength = preBlocks.length === 0 ? bubble.textContent.trim().length : 0;
+        const approxLines = preBlocks.length === 0
+            ? Math.max(1, Math.min(Math.round(bubbleRect.height / 24), Math.ceil(textLength / 28)))
+            : 0;
+
+        let summary = null;
+        const summaryBox = row.querySelector(".summary-box");
+        if (summaryBox && !summaryBox.classList.contains("hidden")) {
+            const sumRect = summaryBox.getBoundingClientRect();
+            if (sumRect.height > 0) {
+                summary = {
+                    top: (sumRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
+                    height: Math.max(6, sumRect.height * MINIMAP_SCALE),
+                };
+            }
+        }
+
+        items.push({ rowIndex, type, top, height, preBlocks, textLength, approxLines, summary });
+    });
+
+    const isDark = document.documentElement.classList.contains("dark");
+    drawMinimap(ctx, canvasLogicalWidth, isDark, items);
+    syncMinimapSlider();
+}
+
+/**
+ * Pure Drawing: Render bubble silhouettes, code blocks, pseudo-text lines, and summary boxes
+ */
+function drawMinimap(ctx, canvasWidth, isDark, items) {
+    const palette = {
+        discarded: {
+            bg: isDark ? "rgba(255, 255, 255, 0.025)" : "rgba(0, 0, 0, 0.02)",
+            stroke: "#6F6E69",
+        },
+        user: {
+            bg: isDark ? "rgba(32, 94, 166, 0.28)" : "rgba(32, 94, 166, 0.12)",
+            stroke: "#205EA6",
+        },
+        merge: {
+            bg: isDark ? "rgba(206, 93, 151, 0.28)" : "rgba(206, 93, 151, 0.12)",
+            stroke: "#CE5D97",
+        },
+        ai: {
+            bg: isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(0, 0, 0, 0.04)",
+            stroke: isDark ? "#CECDC3" : "#282726",
+        },
+    };
+
     const drawRoundedBox = (x, y, w, h, r) => {
         if (ctx.roundRect) {
             ctx.beginPath();
@@ -3805,117 +3874,62 @@ function renderMinimap() {
         }
     };
 
-    // Scan all message rows in the chat container
-    const rows = chatBox.querySelectorAll(".message-row");
-    rows.forEach((row, rowIndex) => {
-        const bubble = row.querySelector(".user-bubble, .ai-bubble");
-        if (!bubble) return;
-
-        // Use bounding rect to get exact offset inside chatBox regardless of offsetParent
-        const bubbleRect = bubble.getBoundingClientRect();
-        if (bubbleRect.height <= 0) return;
-
-        const bubbleTop = (bubbleRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE;
-        const bubbleHeight = Math.max(7, bubbleRect.height * MINIMAP_SCALE);
-
-        const isUser = Boolean(row.querySelector(".user-bubble"));
-        const isMerge = Boolean(row.querySelector(".merge-context-card"));
-        const isDiscarded = row.classList.contains("is-discarded");
+    items.forEach((item) => {
+        const colors = palette[item.type];
 
         // 1. Draw bubble background silhouette
-        if (isDiscarded) {
-            ctx.fillStyle = isDark ? "rgba(255, 255, 255, 0.025)" : "rgba(0, 0, 0, 0.02)";
-        } else if (isUser) {
-            ctx.fillStyle = isDark ? "rgba(32, 94, 166, 0.28)" : "rgba(32, 94, 166, 0.12)";
-        } else if (isMerge) {
-            ctx.fillStyle = isDark ? "rgba(206, 93, 151, 0.28)" : "rgba(206, 93, 151, 0.12)";
-        } else {
-            ctx.fillStyle = isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(0, 0, 0, 0.04)";
-        }
-        drawRoundedBox(4, bubbleTop, canvasLogicalWidth - 8, bubbleHeight, 3);
+        ctx.fillStyle = colors.bg;
+        drawRoundedBox(4, item.top, canvasWidth - 8, item.height, 3);
 
-        // 2. Determine semantic color for micro text lines (Flexoki palette)
-        let strokeColor = isDark ? "#CECDC3" : "#282726";
-        if (isDiscarded) strokeColor = "#6F6E69";
-        else if (isUser) strokeColor = "#205EA6";
-        else if (isMerge) strokeColor = "#CE5D97";
-
-        ctx.fillStyle = strokeColor;
-
-        // 3. Render code blocks or text pseudo-lines
-        const preElements = bubble.querySelectorAll("pre");
-        if (preElements.length > 0) {
-            preElements.forEach((pre, preIndex) => {
-                const preRect = pre.getBoundingClientRect();
-                const preTop = (preRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE;
-                const preHeight = Math.max(5, preRect.height * MINIMAP_SCALE);
-
+        // 2. Draw code blocks or pseudo-text lines
+        ctx.fillStyle = colors.stroke;
+        if (item.preBlocks.length > 0) {
+            item.preBlocks.forEach((pre, preIndex) => {
                 ctx.fillStyle = isDark ? "#1e1f22" : "#e5e7eb";
-                drawRoundedBox(6, preTop, canvasLogicalWidth - 12, preHeight, 2);
+                drawRoundedBox(6, pre.top, canvasWidth - 12, pre.height, 2);
 
-                ctx.fillStyle = strokeColor;
+                ctx.fillStyle = colors.stroke;
                 let lineIdx = 0;
-                for (let y = preTop + 2; y < preTop + preHeight - 1.5; y += 3.2) {
-                    const rand = minimapPseudoRandom(rowIndex * 100 + preIndex * 31 + lineIdx++);
-                    const lineWidth = (canvasLogicalWidth - 16) * (0.35 + rand * 0.55);
+                for (let y = pre.top + 2; y < pre.top + pre.height - 1.5; y += 3.2) {
+                    const rand = minimapPseudoRandom(item.rowIndex * 100 + preIndex * 31 + lineIdx++);
+                    const lineWidth = (canvasWidth - 16) * (0.35 + rand * 0.55);
                     ctx.fillRect(8, y, lineWidth, 1.5);
                 }
             });
+        } else if (item.approxLines === 1) {
+            const shortWidth = Math.min(canvasWidth - 16, Math.max(12, item.textLength * 6));
+            ctx.fillRect(8, item.top + item.height / 2 - 0.8, shortWidth, 1.6);
         } else {
-            const textContent = bubble.textContent.trim();
-            const approxLines = Math.max(
-                1,
-                Math.min(Math.round(bubbleRect.height / 24), Math.ceil(textContent.length / 28))
-            );
+            const lineGap = Math.min(4.2, (item.height - 4) / item.approxLines);
+            let currentY = item.top + 2.5;
 
-            if (approxLines === 1) {
-                // Single-line bubble: draw a single crisp bar scaled to text length
-                const shortWidth = Math.min(canvasLogicalWidth - 16, Math.max(12, textContent.length * 6));
-                ctx.fillRect(8, bubbleTop + bubbleHeight / 2 - 0.8, shortWidth, 1.6);
-            } else {
-                // Multi-line bubble: evenly distribute pseudo-lines
-                const lineGap = Math.min(4.2, (bubbleHeight - 4) / approxLines);
-                let currentY = bubbleTop + 2.5;
-
-                for (let i = 0; i < approxLines; i++) {
-                    if (currentY >= bubbleTop + bubbleHeight - 2) break;
-
-                    const isLastLine = i === approxLines - 1;
-                    const rand = minimapPseudoRandom(rowIndex * 97 + i * 13);
-                    const widthFactor = isLastLine ? 0.3 + rand * 0.3 : 0.5 + rand * 0.45;
-                    const lineWidth = (canvasLogicalWidth - 16) * widthFactor;
-
-                    ctx.fillRect(8, currentY, lineWidth, 1.5);
-                    currentY += Math.max(3, lineGap);
-                }
+            for (let i = 0; i < item.approxLines; i++) {
+                if (currentY >= item.top + item.height - 2) break;
+                const isLastLine = i === item.approxLines - 1;
+                const rand = minimapPseudoRandom(item.rowIndex * 97 + i * 13);
+                const widthFactor = isLastLine ? 0.3 + rand * 0.3 : 0.5 + rand * 0.45;
+                ctx.fillRect(8, currentY, (canvasWidth - 16) * widthFactor, 1.5);
+                currentY += Math.max(3, lineGap);
             }
         }
 
-        // 4. Render summary box separately in amber if present and visible
-        const summaryBox = row.querySelector(".summary-box");
-        if (summaryBox && !summaryBox.classList.contains("hidden")) {
-            const sumRect = summaryBox.getBoundingClientRect();
-            if (sumRect.height > 0) {
-                const sumTop = (sumRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE;
-                const sumHeight = Math.max(6, sumRect.height * MINIMAP_SCALE);
+        // 3. Draw summary box if present
+        if (item.summary) {
+            const isDiscarded = item.type === "discarded";
+            ctx.fillStyle = isDiscarded
+                ? palette.discarded.bg
+                : (isDark ? "rgba(208, 162, 21, 0.24)" : "rgba(208, 162, 21, 0.14)");
+            drawRoundedBox(4, item.summary.top, canvasWidth - 8, item.summary.height, 3);
 
-                ctx.fillStyle = isDiscarded
-                    ? (isDark ? "rgba(255, 255, 255, 0.025)" : "rgba(0, 0, 0, 0.02)")
-                    : (isDark ? "rgba(208, 162, 21, 0.24)" : "rgba(208, 162, 21, 0.14)");
-                drawRoundedBox(4, sumTop, canvasLogicalWidth - 8, sumHeight, 3);
-
-                ctx.fillStyle = isDiscarded ? "#6F6E69" : "#D0A215";
-                let sIdx = 0;
-                for (let y = sumTop + 2.5; y < sumTop + sumHeight - 2; y += 3.5) {
-                    const rand = minimapPseudoRandom(rowIndex * 131 + sIdx++);
-                    const lineWidth = (canvasLogicalWidth - 16) * (0.4 + rand * 0.5);
-                    ctx.fillRect(8, y, lineWidth, 1.5);
-                }
+            ctx.fillStyle = isDiscarded ? palette.discarded.stroke : "#D0A215";
+            let sIdx = 0;
+            for (let y = item.summary.top + 2.5; y < item.summary.top + item.summary.height - 2; y += 3.5) {
+                const rand = minimapPseudoRandom(item.rowIndex * 131 + sIdx++);
+                const lineWidth = (canvasWidth - 16) * (0.4 + rand * 0.5);
+                ctx.fillRect(8, y, lineWidth, 1.5);
             }
         }
     });
-
-    syncMinimapSlider();
 }
 
 /**
