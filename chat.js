@@ -3824,10 +3824,53 @@ function renderMinimap() {
             });
         }
 
-        const textLength = preBlocks.length === 0 ? bubble.textContent.trim().length : 0;
-        const approxLines = preBlocks.length === 0
-            ? Math.max(1, Math.min(Math.round(bubbleRect.height / 24), Math.ceil(textLength / 28)))
-            : 0;
+        const textRegions = [];
+        let textLength = 0;
+        let approxLines = 0;
+
+        if (preBlocks.length === 0) {
+            textLength = bubble.textContent.trim().length;
+            approxLines = Math.max(1, Math.min(Math.round(bubbleRect.height / 24), Math.ceil(textLength / 28)));
+        } else {
+            // Collect visible text bounding boxes outside <pre> blocks
+            const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, {
+                acceptNode(node) {
+                    if (!node.nodeValue || !node.nodeValue.trim()) {
+                        return NodeFilter.FILTER_REJECT;
+                    }
+                    const parent = node.parentElement;
+                    if (!parent || parent.closest("pre, .code-copy-btn, .katex-mathml, script, style")) {
+                        return NodeFilter.FILTER_REJECT;
+                    }
+                    return NodeFilter.FILTER_ACCEPT;
+                },
+            });
+
+            const rawRects = [];
+            const range = document.createRange();
+            let textNode;
+            while ((textNode = walker.nextNode())) {
+                range.selectNodeContents(textNode);
+                const r = range.getBoundingClientRect();
+                if (r.height > 0 && r.width > 0) {
+                    rawRects.push({
+                        top: (r.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
+                        bottom: (r.bottom - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
+                    });
+                }
+            }
+
+            // Merge overlapping or adjacent inline text rects into paragraph regions
+            rawRects.sort((a, b) => a.top - b.top);
+            rawRects.forEach((r) => {
+                const last = textRegions[textRegions.length - 1];
+                if (last && r.top <= last.bottom + 1.5) {
+                    last.bottom = Math.max(last.bottom, r.bottom);
+                } else {
+                    textRegions.push({ top: r.top, bottom: r.bottom });
+                }
+            });
+        }
 
         let summary = null;
         const summaryBox = row.querySelector(".summary-box");
@@ -3841,7 +3884,7 @@ function renderMinimap() {
             }
         }
 
-        items.push({ rowIndex, type, isSide, top, height, preBlocks, textLength, approxLines, summary });
+        items.push({ rowIndex, type, isSide, top, height, preBlocks, textRegions, textLength, approxLines, summary });
     });
 
     const isDark = document.documentElement.classList.contains("dark");
@@ -3916,9 +3959,28 @@ function drawMinimap(ctx, canvasWidth, isDark, items) {
         ctx.fillStyle = colors.bg;
         drawRoundedBox(4, item.top, canvasWidth - 8, item.height, 3);
 
-        // 2. Draw code blocks or pseudo-text lines
+        // 2. Draw code blocks and non-code pseudo-text lines
         ctx.fillStyle = colors.stroke;
         if (item.preBlocks.length > 0) {
+            // Draw regular text regions outside code blocks
+            item.textRegions.forEach((region, regIndex) => {
+                const regHeight = region.bottom - region.top;
+                if (regHeight < 5.5) {
+                    const rand = minimapPseudoRandom(item.rowIndex * 89 + regIndex * 17);
+                    const lineWidth = (canvasWidth - 16) * (0.4 + rand * 0.45);
+                    ctx.fillRect(8, region.top + regHeight / 2 - 0.75, lineWidth, 1.5);
+                } else {
+                    let lineIdx = 0;
+                    for (let y = region.top + 1.5; y < region.bottom - 1; y += 3.5) {
+                        const isLast = y + 3.5 >= region.bottom - 1;
+                        const rand = minimapPseudoRandom(item.rowIndex * 89 + regIndex * 29 + lineIdx++);
+                        const widthFactor = isLast ? 0.3 + rand * 0.3 : 0.5 + rand * 0.45;
+                        ctx.fillRect(8, y, (canvasWidth - 16) * widthFactor, 1.5);
+                    }
+                }
+            });
+
+            // Draw code blocks
             item.preBlocks.forEach((pre, preIndex) => {
                 ctx.fillStyle = isDark ? "#1e1f22" : "#e5e7eb";
                 drawRoundedBox(6, pre.top, canvasWidth - 12, pre.height, 2);
