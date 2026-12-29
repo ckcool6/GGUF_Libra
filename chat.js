@@ -721,6 +721,7 @@ async function loadHistory() {
                     chatBox.insertAdjacentHTML("beforeend", html);
 
                     if (isCurrentInSide && isSideMsg && !isDiscarded) {
+                        chatBox.lastElementChild.classList.add("is-side-msg");
                         SideTracker.bubbles.push(chatBox.lastElementChild);
                     }
                 } else {
@@ -795,6 +796,7 @@ async function loadHistory() {
                     chatBox.appendChild(wrapper);
 
                     if (isCurrentInSide && isSideMsg && !isDiscarded) {
+                        wrapper.classList.add("is-side-msg");
                         SideTracker.bubbles.push(wrapper);
                     }
                 }
@@ -3247,6 +3249,7 @@ const SideTracker = {
 
     track(bubbleEl) {
         if (bubbleEl && this.isSide()) {
+            bubbleEl.classList.add("is-side-msg");
             this.bubbles.push(bubbleEl);
         }
     },
@@ -3254,6 +3257,7 @@ const SideTracker = {
     discard() {
         this.bubbles.forEach((row) => {
             if (row && row.classList) {
+                row.classList.remove("is-side-msg");
                 row.classList.add("is-discarded");
                 row.querySelectorAll(".notebook-bar").forEach(bar => bar.remove());
             }
@@ -3262,6 +3266,9 @@ const SideTracker = {
     },
 
     commit() {
+        this.bubbles.forEach((row) => {
+            row?.classList?.remove("is-side-msg");
+        });
         this.bubbles = [];
     }
 };
@@ -3803,6 +3810,7 @@ function renderMinimap() {
         if (row.classList.contains("is-discarded")) type = "discarded";
         else if (row.querySelector(".user-bubble")) type = "user";
         else if (row.querySelector(".merge-context-card")) type = "merge";
+        const isSide = row.classList.contains("is-side-msg") && type !== "discarded";
 
         const preBlocks = [];
         const preElements = bubble.querySelectorAll("pre");
@@ -3833,7 +3841,7 @@ function renderMinimap() {
             }
         }
 
-        items.push({ rowIndex, type, top, height, preBlocks, textLength, approxLines, summary });
+        items.push({ rowIndex, type, isSide, top, height, preBlocks, textLength, approxLines, summary });
     });
 
     const isDark = document.documentElement.classList.contains("dark");
@@ -3842,7 +3850,7 @@ function renderMinimap() {
 }
 
 /**
- * Pure Drawing: Render bubble silhouettes, code blocks, pseudo-text lines, and summary boxes
+ * Pure Drawing: Render side-branch backdrop, bubble silhouettes, code blocks, pseudo-text lines, and summary boxes
  */
 function drawMinimap(ctx, canvasWidth, isDark, items) {
     const palette = {
@@ -3873,6 +3881,33 @@ function drawMinimap(ctx, canvasWidth, isDark, items) {
             ctx.fillRect(x, y, w, h);
         }
     };
+
+    // Draw a soft light-green backdrop behind contiguous side-branch messages
+    ctx.fillStyle = isDark ? "rgba(74, 222, 128, 0.14)" : "rgba(134, 239, 172, 0.32)";
+    let sideSpanTop = null;
+    let sideSpanBottom = 0;
+
+    const flushSideSpan = () => {
+        if (sideSpanTop !== null) {
+            const top = Math.max(0, sideSpanTop - 3);
+            const height = sideSpanBottom - top + 3;
+            drawRoundedBox(2, top, canvasWidth - 4, height, 4);
+            sideSpanTop = null;
+        }
+    };
+
+    items.forEach((item) => {
+        if (item.isSide) {
+            const itemBottom = item.summary
+                ? Math.max(item.top + item.height, item.summary.top + item.summary.height)
+                : item.top + item.height;
+            if (sideSpanTop === null) sideSpanTop = item.top;
+            sideSpanBottom = Math.max(sideSpanBottom, itemBottom);
+        } else {
+            flushSideSpan();
+        }
+    });
+    flushSideSpan();
 
     items.forEach((item) => {
         const colors = palette[item.type];
