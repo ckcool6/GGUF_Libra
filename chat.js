@@ -4015,7 +4015,7 @@ function drawMinimap(ctx, canvasWidth, isDark, items) {
             }
         });
 
-        // Draw tables with border, header divider, and segmented cell dashes (保持原有表格绘制不变)
+        // Draw tables with border, header divider, and segmented cell dashes
         item.tableBlocks.forEach((table, tableIndex) => {
             const isDiscarded = item.type === "discarded";
             const borderColor = isDiscarded
