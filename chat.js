@@ -821,8 +821,6 @@ async function loadHistory() {
                     </div>
                 </div>`;
         }
-        // Refresh left minimap after history loaded
-        renderMinimap();
     } catch (e) {
         console.error("Failed to load chat history:", e);
     }
@@ -905,9 +903,6 @@ async function send() {
     chatBox.insertAdjacentHTML("beforeend", userBubbleHtml);
     const userBubbleRow = chatBox.lastElementChild;
     SideTracker.track(userBubbleRow);
-
-    // Refresh left minimap after user message inserted
-    renderMinimap();
 
     // loading tips
     const loadingTextSpan = loading.querySelector("span");
@@ -1259,8 +1254,7 @@ function finalizeAiBubble(ctx) {
     // Append Notebook floating control bar at the bottom
     const notebookBar = createNotebookBar({ compressed: false });
     ctx.aiBubbleDiv.parentElement.appendChild(notebookBar);
-    // Refresh left minimap after AI streaming finished
-    renderMinimap();
+
 }
 
 // ==================== FORK SIDE CORE PIPELINE ====================
@@ -1739,7 +1733,6 @@ function createNotebookBar({ compressed = false } = {}) {
                     get_ctx_usage();
                     requestAnimationFrame(() => {
                         chatBox.scrollTop = chatBox.scrollHeight;
-                        scheduleMinimapRender();
                     });
                 }, 50);
             } else {
@@ -2416,8 +2409,6 @@ async function newChat() {
                     </div>
                 </div>`;
             get_ctx_usage(); // Reset context calculation
-            // Refresh left minimap after chat reset
-            renderMinimap();
         } catch (e) {
             console.error("Failed to clear conversation:", e);
         }
@@ -4219,14 +4210,37 @@ window.addEventListener("mouseup", () => {
     }
 });
 
-// Sync slider position on scroll, image load, theme switch, and resize
+// Sync slider position on scroll and schedule throttled minimap re-renders on layout/DOM changes
 let minimapRafId = null;
+let minimapThrottleTimer = null;
+let lastMinimapRenderTime = 0;
+const MINIMAP_THROTTLE_MS = 120;
+
 function scheduleMinimapRender() {
-    if (minimapRafId !== null) return;
-    minimapRafId = requestAnimationFrame(() => {
-        minimapRafId = null;
-        renderMinimap();
-    });
+    const now = performance.now();
+    const remaining = MINIMAP_THROTTLE_MS - (now - lastMinimapRenderTime);
+
+    const queueRaf = () => {
+        if (minimapRafId !== null) return;
+        minimapRafId = requestAnimationFrame(() => {
+            minimapRafId = null;
+            lastMinimapRenderTime = performance.now();
+            renderMinimap();
+        });
+    };
+
+    if (remaining <= 0) {
+        if (minimapThrottleTimer !== null) {
+            clearTimeout(minimapThrottleTimer);
+            minimapThrottleTimer = null;
+        }
+        queueRaf();
+    } else if (minimapThrottleTimer === null) {
+        minimapThrottleTimer = setTimeout(() => {
+            minimapThrottleTimer = null;
+            queueRaf();
+        }, remaining);
+    }
 }
 
 chatBox?.addEventListener("scroll", syncMinimapSlider, { passive: true });
@@ -4240,11 +4254,32 @@ chatBox?.addEventListener(
 window.addEventListener("resize", scheduleMinimapRender);
 document.fonts?.ready?.then(() => scheduleMinimapRender());
 
-// Re-render minimap colors automatically when dark/light mode changes
+// Automatically re-render minimap on any message insertion, edit, stream update, summary toggle, or reset
+if (chatBox) {
+    new MutationObserver(() => {
+        scheduleMinimapRender();
+    }).observe(chatBox, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["class", "style"],
+    });
+}
+
+// Re-render minimap when chat viewport or minimap container size changes (e.g. textarea auto-resize, image preview)
+if (typeof ResizeObserver !== "undefined") {
+    const minimapResizeObserver = new ResizeObserver(() => {
+        scheduleMinimapRender();
+    });
+    if (chatBox) minimapResizeObserver.observe(chatBox);
+    if (minimapViewport) minimapResizeObserver.observe(minimapViewport);
+}
+
+// Re-render minimap colors automatically when dark/light mode or wallpaper class changes
 new MutationObserver(() => {
     scheduleMinimapRender();
 }).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["class"],
 });
-
