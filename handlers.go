@@ -57,6 +57,78 @@ func getLlamaMaxCtx(customURL string) int {
 	return 512
 }
 
+func getMessageTokens(msg Message) int {
+	// Base tokens (Role + Content)
+	tokens := 4
+	tokens += len(tkm.Encode(msg.Role, nil, nil))
+	tokens += len(tkm.Encode(msg.Content, nil, nil))
+
+	// Image tokens
+	if msg.Image != "" {
+		// Images processed via mmproj occupy fixed visual token slots.
+		// 1024 is a conservative and standard estimation.
+		tokens += 1024
+	}
+	return tokens
+}
+
+func filterMessagesByToken(history []Message, maxTokens int) []Message {
+	var result []Message
+	var systemBackdrops []Message // Stores archived background summaries
+	totalTokens := 0
+
+	// Calculate tokens for the global system prompt (persona)
+	if systemPrompt.Content != "" {
+		totalTokens += getMessageTokens(systemPrompt)
+	}
+
+	// Preprocess: extract all archived background summaries from history (system role matching keywords)
+	// These are critical context and must be retained with highest priority
+	for _, msg := range history {
+		if msg.Role == "system" && (strings.Contains(msg.Content, "Previous Context") || strings.Contains(msg.Content, "Context Summary")) {
+			tokens := getMessageTokens(msg)
+			if totalTokens+tokens <= maxTokens {
+				totalTokens += tokens
+				systemBackdrops = append(systemBackdrops, msg)
+			}
+		}
+	}
+
+	// Process regular chat turns (user / assistant) in reverse chronological order
+	for i := len(history) - 1; i >= 0; i-- {
+		msg := history[i]
+
+		// Skip system messages as they have already been processed above
+		if msg.Role == "system" {
+			continue
+		}
+
+		msgTokens := getMessageTokens(msg)
+
+		if len(result) > 0 && totalTokens+msgTokens > maxTokens {
+			break // Stop including older messages once token limit is reached
+		}
+
+		totalTokens += msgTokens
+		result = append(result, msg)
+	}
+
+	// Restore original chronological order (reversed from the loop above)
+	for i, j := 0, len(result)-1; i < j; i, j = i+1, j-1 {
+		result[i], result[j] = result[j], result[i]
+	}
+
+	// Final assembly: [Global persona] + [Archived background summaries] + [Recent dialogue turns]
+	finalMessages := []Message{}
+	if systemPrompt.Content != "" {
+		finalMessages = append(finalMessages, systemPrompt)
+	}
+	finalMessages = append(finalMessages, systemBackdrops...)
+	finalMessages = append(finalMessages, result...)
+
+	return finalMessages
+}
+
 func chatHandler(w http.ResponseWriter, r *http.Request) {
 	var body reqBody
 	if err := parse_input(r, w, &body); err != nil {
