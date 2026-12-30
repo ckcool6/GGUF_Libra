@@ -693,7 +693,7 @@ async function loadHistory() {
             const isCurrentInSide = currentBranch.toLowerCase().includes("side");
             let lastAiWrapperCol = null;
 
-            historyList.forEach((m) => {
+            historyList.forEach((m, idx) => {
                 const isUser = m.role === "user";
                 const content = isUser
                     ? formatUserText(m.content)
@@ -750,6 +750,20 @@ async function loadHistory() {
                         `;
                     }
 
+                    const hasMeta = !isMergeContext && (m.model || m.tokens > 0 || m.elapsed > 0);
+                    let metaHtml = "";
+                    if (hasMeta) {
+                        const modelName = escapeHtml(String(m.model || "GGUF Model"));
+                        const elapsed = Number(m.elapsed || 0);
+                        const tokens = Number(m.tokens || 0);
+                        const speed = (tokens / (elapsed || 1)).toFixed(1);
+                        metaHtml = `
+                            <div id="meta-hist-${idx}" class="flex items-center gap-3 px-2 mt-1.5 text-xs text-gray-400 dark:text-gray-400 font-['JetBrains_Mono'] opacity-80">
+                                <span class="bg-gray-100 dark:bg-white/5 px-1.5 py-0.5 rounded text-[11px]">${modelName}</span>
+                                <span> took ${elapsed.toFixed(1)}s  (total ${tokens} tokens / speed ${speed} t/s)</span>
+                            </div>`;
+                    }
+
                     const wrapper = document.createElement("div");
                     wrapper.className = `message-row flex justify-start items-start gap-3 mb-8 ${isDiscarded ? 'is-discarded' : ''}`;
                     wrapper.innerHTML = `
@@ -758,6 +772,7 @@ async function loadHistory() {
                             <div class="ai-bubble p-4 rounded-2xl markdown-body ${extraCardClass}">
                                 ${bubbleInnerHtml}
                             </div>
+                            ${metaHtml}
                         </div>`;
 
                     const aiBubbleEl = wrapper.querySelector(".ai-bubble");

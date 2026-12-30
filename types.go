@@ -13,10 +13,13 @@ type Message struct {
 	Archives [][]Message `json:"archives,omitempty"`
 	Abstract string      `json:"abstract,omitempty"`
 
-	Branch    string `json:"branch,omitempty"` // "main" or "side"
-	CreatedAt int64  `json:"created_at"`
-	PromptID  string `json:"prompt_id,omitempty"`
-	Discarded bool   `json:"discarded,omitempty"`
+	Branch    string  `json:"branch,omitempty"` // "main" or "side"
+	CreatedAt int64   `json:"created_at"`
+	PromptID  string  `json:"prompt_id,omitempty"`
+	Discarded bool    `json:"discarded,omitempty"`
+	Model     string  `json:"model,omitempty"`
+	Tokens    int     `json:"tokens,omitempty"`
+	Elapsed   float64 `json:"elapsed,omitempty"`
 }
 
 type SystemPromptConfig struct {

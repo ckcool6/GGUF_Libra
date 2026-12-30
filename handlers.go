@@ -405,7 +405,7 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Streaming transfer and post-processing
-	aiFullContent, streamSuccess := forwardStreamData(w, r, resp.Body, searchSources, remainingCredits)
+	aiFullContent, stats, streamSuccess := forwardStreamData(w, r, resp.Body, searchSources, remainingCredits)
 
 	if streamSuccess || aiFullContent != "" {
 		mu.Lock()
@@ -413,6 +413,9 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 			Role:      "assistant",
 			Content:   aiFullContent,
 			CreatedAt: time.Now().UnixMilli(),
+			Model:     stats.Model,
+			Tokens:    stats.Tokens,
+			Elapsed:   stats.Elapsed,
 		})
 		localChain.NeedsSummary = true
 		mu.Unlock()
@@ -773,7 +776,13 @@ func apiLlamaPropsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // tool functions
-func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadCloser, sources []SearchSourceItem, credits int) (string, bool) {
+type streamStats struct {
+	Model   string
+	Tokens  int
+	Elapsed float64
+}
+
+func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadCloser, sources []SearchSourceItem, credits int) (string, streamStats, bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -806,6 +815,10 @@ func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadC
 	reader := bufio.NewReader(respBody)
 
 	var aiFullContent strings.Builder
+	var stats streamStats
+	var startTime time.Time
+	hasStarted := false
+	hasOfficialUsage := false
 	streamSuccess := false
 	sawErrorChunk := false
 
@@ -844,8 +857,11 @@ Loop:
 				}
 
 				var streamResp struct {
-					Model   string          `json:"model"`
-					Error   json.RawMessage `json:"error"`
+					Model string          `json:"model"`
+					Error json.RawMessage `json:"error"`
+					Usage *struct {
+						CompletionTokens int `json:"completion_tokens"`
+					} `json:"usage"`
 					Choices []struct {
 						Delta struct {
 							Content string `json:"content"`
@@ -856,10 +872,30 @@ Loop:
 					if len(streamResp.Error) > 0 && string(streamResp.Error) != "null" {
 						sawErrorChunk = true
 					}
+					if streamResp.Model != "" {
+						cleanModel := strings.ReplaceAll(streamResp.Model, "\\", "/")
+						if idx := strings.LastIndex(cleanModel, "/"); idx != -1 {
+							cleanModel = cleanModel[idx+1:]
+						}
+						stats.Model = cleanModel
+					}
+					if streamResp.Usage != nil && streamResp.Usage.CompletionTokens > 0 {
+						stats.Tokens = streamResp.Usage.CompletionTokens
+						hasOfficialUsage = true
+					}
 					if len(streamResp.Choices) > 0 {
 						content := streamResp.Choices[0].Delta.Content
-						aiFullContent.WriteString(content)
-						fmt.Print(content)
+						if content != "" {
+							if !hasStarted {
+								startTime = time.Now()
+								hasStarted = true
+							}
+							if !hasOfficialUsage {
+								stats.Tokens++
+							}
+							aiFullContent.WriteString(content)
+							fmt.Print(content)
+						}
 					}
 				}
 			} else if bytes.HasPrefix(trimmed, []byte("{")) {
@@ -884,8 +920,15 @@ Loop:
 		}
 	}
 
+	if hasStarted {
+		stats.Elapsed = time.Since(startTime).Seconds()
+	}
+	if stats.Model == "" && (streamSuccess || aiFullContent.Len() > 0) {
+		stats.Model = "GGUF Model"
+	}
+
 	io.Copy(io.Discard, respBody)
-	return aiFullContent.String(), streamSuccess
+	return aiFullContent.String(), stats, streamSuccess
 }
 
 func sendRequestToLlama(r *http.Request, body *reqBody, history []Message) (*http.Response, error) {
