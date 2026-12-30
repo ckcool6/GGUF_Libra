@@ -1224,3 +1224,20 @@ body.has-wallpaper #chat-minimap {
 .dark-mode-active #doc-viewer-content::-webkit-scrollbar-thumb {
     background-color: rgba(255, 255, 255, 0.18);
 }
+
+/* Highlight style for oversized paragraphs rejected prior to ingestion */
+.rag-highlight-oversize {
+    background-color: rgba(175, 48, 41, 0.12);
+    border-left: 3px solid #AF3029;
+    color: inherit;
+    padding: 2px 6px;
+    border-radius: 4px;
+    display: inline;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+}
+
+.dark-mode-active .rag-highlight-oversize {
+    background-color: rgba(209, 77, 65, 0.18);
+    border-left-color: #D14D41;
+}

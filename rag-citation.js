@@ -19,6 +19,9 @@ let docViewerContent = null;
 let docViewerPre = null;
 let docViewerJumpBtn = null;
 let closeDocViewerBtn = null;
+let docViewerIssuesBar = null;
+let docViewerFooter = null;
+let activeHighlightId = "doc-viewer-highlight";
 
 /**
  * Initialize document viewer modal listeners and delegated citation click handler
@@ -33,6 +36,8 @@ export function initRagCitations() {
     docViewerPre = document.getElementById("doc-viewer-pre");
     docViewerJumpBtn = document.getElementById("doc-viewer-jump-btn");
     closeDocViewerBtn = document.getElementById("close-doc-viewer");
+    docViewerIssuesBar = document.getElementById("doc-viewer-issues-bar");
+    docViewerFooter = document.getElementById("doc-viewer-footer");
 
     const closeModal = () => {
         if (!docViewerModal) return;
@@ -291,10 +296,10 @@ function findChunkRangeInText(fullText, chunkText, totalChunks, chunkIndex) {
 }
 
 /**
- * Scroll smoothly to the highlighted passage and replay the flash animation
+ * Scroll smoothly to the active highlighted passage and replay the flash animation
  */
 function scrollToHighlightedChunk() {
-    const markEl = document.getElementById("doc-viewer-highlight");
+    const markEl = document.getElementById(activeHighlightId);
     if (!markEl) return;
 
     markEl.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -342,6 +347,21 @@ function renderDocumentWithHighlight(fullText, range, isCodeFile) {
  * Fetch the persisted original document (or fall back to the archived chunk) and open the viewer modal
  */
 export async function openRagDocModal({ file, chunkIndex, content, similarity }) {
+    activeHighlightId = "doc-viewer-highlight";
+
+    if (docViewerChunkBadge) {
+        docViewerChunkBadge.className =
+            "text-[11px] font-mono px-2 py-0.5 rounded-md bg-blue-50 dark:bg-[#205EA6]/25 text-blue-700 dark:text-[#4385BE] border border-blue-200/70 dark:border-[#4385BE]/30 shrink-0";
+    }
+    if (docViewerIssuesBar) {
+        docViewerIssuesBar.classList.add("hidden");
+        docViewerIssuesBar.innerHTML = "";
+    }
+    if (docViewerFooter) {
+        docViewerFooter.textContent =
+            "Highlighted region indicates the retrieved passage referenced by the AI response.";
+    }
+
     if (!docViewerModal || !docViewerPre) return;
 
     const isCodeFile = /\.(go|py|pyw|js|jsx|mjs|cjs|cpp|cxx|cc|c|h|hpp)$/i.test(file || "");
@@ -364,6 +384,7 @@ export async function openRagDocModal({ file, chunkIndex, content, similarity })
     docViewerPre.textContent = "Loading original document...";
     docViewerModal.classList.remove("hidden");
     document.body.style.overflow = "hidden";
+    if (docViewerContent) docViewerContent.scrollTop = 0; // Reset stale scroll position
 
     try {
         const res = await fetch(`/api/doc-content?file=${encodeURIComponent(file)}`);
@@ -414,3 +435,128 @@ export async function openRagDocModal({ file, chunkIndex, content, similarity })
         scrollToHighlightedChunk();
     });
 }
+
+/**
+ * Render full plain text via safe DOM text nodes and highlight all oversized paragraphs
+ */
+function renderDocumentWithMultipleHighlights(fullText, issues, targetParaIndex) {
+    if (!docViewerPre) return;
+
+    docViewerPre.innerHTML = "";
+    docViewerPre.className =
+        "whitespace-pre-wrap break-words font-sans text-sm leading-7 text-gray-800 dark:text-[#CECDC3] m-0";
+
+    const sorted = [...issues]
+        .filter((item) => item.end_offset > item.start_offset)
+        .sort((a, b) => a.start_offset - b.start_offset);
+
+    let cursor = 0;
+
+    sorted.forEach((issue) => {
+        const start = Math.max(cursor, Math.min(fullText.length, issue.start_offset));
+        const end = Math.max(start, Math.min(fullText.length, issue.end_offset));
+
+        if (start > cursor) {
+            docViewerPre.appendChild(document.createTextNode(fullText.slice(cursor, start)));
+        }
+
+        if (end > start) {
+            const mark = document.createElement("mark");
+            mark.id = `oversize-para-${issue.paragraph_index}`;
+            mark.className = "rag-highlight-oversize";
+            if (issue.paragraph_index === targetParaIndex) {
+                mark.classList.add("target-flash");
+            }
+            mark.textContent = fullText.slice(start, end);
+            docViewerPre.appendChild(mark);
+        }
+
+        cursor = end;
+    });
+
+    if (cursor < fullText.length) {
+        docViewerPre.appendChild(document.createTextNode(fullText.slice(cursor)));
+    }
+}
+
+/**
+ * Open read-only document viewer modal highlighting oversized paragraphs prior to ingestion
+ */
+export function openOversizedDocModal({
+    fileName,
+    fullText,
+    totalParagraphs,
+    maxChars = 2000,
+    issues = [],
+    targetParagraphIndex = null,
+}) {
+    if (!docViewerModal || !docViewerPre) return;
+
+    const initialTarget = targetParagraphIndex ?? issues[0]?.paragraph_index ?? null;
+    activeHighlightId = initialTarget ? `oversize-para-${initialTarget}` : "doc-viewer-highlight";
+
+    if (docViewerFilename) {
+        docViewerFilename.textContent = fileName || "Document Preview";
+    }
+    if (docViewerChunkBadge) {
+        docViewerChunkBadge.className =
+            "text-[11px] font-mono px-2 py-0.5 rounded-md bg-rose-50 dark:bg-[#AF3029]/20 text-[#AF3029] dark:text-[#D14D41] border border-rose-200/80 dark:border-[#AF3029]/40 shrink-0";
+        docViewerChunkBadge.textContent = `${issues.length}/${totalParagraphs} Exceed Limit`;
+    }
+    if (docViewerSimBadge) {
+        docViewerSimBadge.classList.add("hidden");
+    }
+    if (docViewerNotice) {
+        docViewerNotice.textContent =
+            `Rejected prior to ingestion: ${issues.length} paragraph(s) exceed the ${maxChars}-character limit. Click a badge below to locate each section, then split it in your editor and re-upload.`;
+        docViewerNotice.classList.remove("hidden");
+    }
+    if (docViewerFooter) {
+        docViewerFooter.textContent =
+            `Read-only preview. Highlighted regions exceed ${maxChars} characters; edit the source file externally and re-upload.`;
+    }
+
+    // Build quick-jump badges inside the modal header bar
+    if (docViewerIssuesBar) {
+        docViewerIssuesBar.innerHTML = "";
+        const updateActivePill = (selectedIdx) => {
+            docViewerIssuesBar.querySelectorAll(".doc-viewer-issue-pill").forEach((pill) => {
+                const isActive = Number(pill.dataset.paraIndex) === selectedIdx;
+                pill.className = isActive
+                    ? "doc-viewer-issue-pill px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[#AF3029] text-[#FFFCF0] border border-[#AF3029] cursor-pointer transition-all"
+                    : "doc-viewer-issue-pill px-2 py-0.5 rounded-md text-[11px] font-mono bg-white dark:bg-[#1C1B1A] text-[#AF3029] dark:text-[#D14D41] border border-rose-200 dark:border-[#AF3029]/40 hover:bg-rose-100/70 dark:hover:bg-[#AF3029]/25 cursor-pointer transition-all";
+            });
+        };
+
+        issues.forEach((issue) => {
+            const lineDesc = issue.end_line > issue.start_line
+                ? `L${issue.start_line}-${issue.end_line}`
+                : `L${issue.start_line}`;
+
+            const pill = document.createElement("button");
+            pill.type = "button";
+            pill.className = "doc-viewer-issue-pill";
+            pill.dataset.paraIndex = String(issue.paragraph_index);
+            pill.textContent = `#${issue.paragraph_index} (${lineDesc} · ${issue.char_count} chars)`;
+            pill.addEventListener("click", () => {
+                activeHighlightId = `oversize-para-${issue.paragraph_index}`;
+                updateActivePill(issue.paragraph_index);
+                scrollToHighlightedChunk();
+            });
+            docViewerIssuesBar.appendChild(pill);
+        });
+
+        updateActivePill(initialTarget);
+        docViewerIssuesBar.classList.remove("hidden");
+    }
+
+    renderDocumentWithMultipleHighlights(fullText, issues, initialTarget);
+    docViewerModal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    if (docViewerContent) docViewerContent.scrollTop = 0; // Reset stale scroll position before jumping
+
+    requestAnimationFrame(() => {
+        scrollToHighlightedChunk();
+    });
+}
+

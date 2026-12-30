@@ -1098,6 +1098,41 @@ func uploadDocHandler(w http.ResponseWriter, r *http.Request) {
 	buf.ReadFrom(file)
 	fileBytes := buf.Bytes()
 
+	// Pre-ingestion paragraph length validation for .txt and .md files (limit: <= 2000 chars)
+	const maxParaChars = 2000
+	if checkRes := checkPlainTextParagraphs(fileBytes, header.Filename, maxParaChars); checkRes != nil && len(checkRes.Issues) > 0 {
+		var msgBuilder strings.Builder
+		msgBuilder.WriteString(fmt.Sprintf(
+			"Rejected \"%s\": detected %d paragraph(s), %d of which exceed the %d-character limit. Please split them manually before uploading:\n",
+			header.Filename, checkRes.TotalParagraphs, len(checkRes.Issues), maxParaChars,
+		))
+		for _, issue := range checkRes.Issues {
+			lineDesc := fmt.Sprintf("Line %d", issue.StartLine)
+			if issue.EndLine > issue.StartLine {
+				lineDesc = fmt.Sprintf("Lines %d-%d", issue.StartLine, issue.EndLine)
+			}
+			msgBuilder.WriteString(fmt.Sprintf(
+				"- Paragraph #%d (%s): %d chars (+%d over limit) — \"%s...\"\n",
+				issue.ParagraphIndex, lineDesc, issue.CharCount, issue.CharCount-maxParaChars, issue.Preview,
+			))
+		}
+
+		logPrintf("%s [Upload] Rejected \"%s\": %d/%d paragraph(s) exceeded %d chars\n",
+			tagWarn, header.Filename, len(checkRes.Issues), checkRes.TotalParagraphs, maxParaChars)
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error":            msgBuilder.String(),
+			"file_name":        header.Filename,
+			"total_paragraphs": checkRes.TotalParagraphs,
+			"split_mode":       checkRes.SplitMode,
+			"max_chars":        maxParaChars,
+			"issues":           checkRes.Issues,
+		})
+		return
+	}
+
 	// AST code chunking: pass header.Filename as secondary parameter
 	chunks := splitCodeWithTreeSitter(fileBytes, header.Filename)
 

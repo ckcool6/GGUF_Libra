@@ -172,6 +172,158 @@ type codeUnit struct {
 	text  string
 }
 
+// ParagraphCheckIssue describes a single paragraph that exceeds the character limit.
+type ParagraphCheckIssue struct {
+	ParagraphIndex int    `json:"paragraph_index"` // 1-based paragraph index
+	StartLine      int    `json:"start_line"`      // 1-based start line number
+	EndLine        int    `json:"end_line"`        // 1-based end line number
+	StartOffset    int    `json:"start_offset"`    // UTF-16 start offset in normalized text (matches JS String.slice)
+	EndOffset      int    `json:"end_offset"`      // UTF-16 end offset in normalized text (matches JS String.slice)
+	CharCount      int    `json:"char_count"`      // Character count excluding line breaks
+	Preview        string `json:"preview"`         // Leading text preview for quick identification
+}
+
+// ParagraphCheckResult holds the pre-ingestion paragraph validation summary.
+type ParagraphCheckResult struct {
+	TotalParagraphs int                   `json:"total_paragraphs"`
+	SplitMode       string                `json:"split_mode"` // "blank_line" or "single_line"
+	Issues          []ParagraphCheckIssue `json:"issues"`
+}
+
+// utf16Len returns the number of UTF-16 code units in s so offsets align with JavaScript String indices.
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+// checkPlainTextParagraphs validates paragraph lengths for .txt and .md files prior to ingestion.
+// Paragraphs with more than maxChars characters (excluding internal newlines) are flagged.
+func checkPlainTextParagraphs(content []byte, fileName string, maxChars int) *ParagraphCheckResult {
+	ext := strings.ToLower(filepath.Ext(fileName))
+	if ext != ".txt" && ext != ".md" {
+		return nil
+	}
+
+	// Strip UTF-8 BOM and normalize CRLF to LF to match browser File.text() output.
+	cleanBytes := bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
+	normText := string(bytes.ReplaceAll(cleanBytes, []byte("\r\n"), []byte("\n")))
+	lines := strings.Split(normText, "\n")
+
+	// Precompute UTF-16 start/end offsets for each line.
+	type lineSpan struct {
+		text        string
+		startOffset int
+		endOffset   int
+	}
+	spans := make([]lineSpan, len(lines))
+	cursor := 0
+	for i, line := range lines {
+		lLen := utf16Len(line)
+		spans[i] = lineSpan{
+			text:        line,
+			startOffset: cursor,
+			endOffset:   cursor + lLen,
+		}
+		cursor += lLen + 1 // +1 for the '\n' delimiter
+	}
+
+	collect := func(singleLineMode bool) *ParagraphCheckResult {
+		res := &ParagraphCheckResult{
+			SplitMode: "blank_line",
+		}
+		if singleLineMode {
+			res.SplitMode = "single_line"
+		}
+
+		var buf []string
+		startLine := 0
+		startOffset := 0
+		lastEndOffset := 0
+		inPara := false
+
+		flush := func(endLine int) {
+			if !inPara || len(buf) == 0 {
+				return
+			}
+			res.TotalParagraphs++
+
+			joined := strings.TrimSpace(strings.Join(buf, "\n"))
+			// Count runes excluding internal line breaks.
+			charCount := utf8.RuneCountInString(strings.ReplaceAll(joined, "\n", ""))
+
+			if charCount > maxChars {
+				preview := truncateRunes(strings.ReplaceAll(joined, "\n", " "), 30)
+				res.Issues = append(res.Issues, ParagraphCheckIssue{
+					ParagraphIndex: res.TotalParagraphs,
+					StartLine:      startLine,
+					EndLine:        endLine,
+					StartOffset:    startOffset,
+					EndOffset:      lastEndOffset,
+					CharCount:      charCount,
+					Preview:        preview,
+				})
+			}
+
+			buf = nil
+			inPara = false
+		}
+
+		for i, sp := range spans {
+			isBlank := strings.TrimSpace(sp.text) == ""
+			if singleLineMode {
+				if !isBlank {
+					buf = []string{sp.text}
+					startLine = i + 1
+					startOffset = sp.startOffset
+					lastEndOffset = sp.endOffset
+					inPara = true
+					flush(i + 1)
+				}
+			} else {
+				if isBlank {
+					flush(i)
+				} else {
+					if !inPara {
+						inPara = true
+						startLine = i + 1
+						startOffset = sp.startOffset
+					}
+					lastEndOffset = sp.endOffset
+					buf = append(buf, sp.text)
+				}
+			}
+		}
+		flush(len(spans))
+		return res
+	}
+
+	// Default: split by blank lines.
+	res := collect(false)
+
+	// Auto-detect single-newline-delimited .txt files (e.g., novels or plain notes with few/no blank lines).
+	if ext == ".txt" {
+		nonEmptyLines := 0
+		for _, l := range lines {
+			if strings.TrimSpace(l) != "" {
+				nonEmptyLines++
+			}
+		}
+		if (nonEmptyLines >= 2 && res.TotalParagraphs <= 1) ||
+			(nonEmptyLines >= 5 && float64(res.TotalParagraphs)/float64(nonEmptyLines) < 0.08) {
+			return collect(true)
+		}
+	}
+
+	return res
+}
+
 // splitCodeWithTreeSitter parses source code into an AST and splits it semantically,
 // falling back to recursive plain-text splitting for unsupported languages.
 func splitCodeWithTreeSitter(content []byte, fileName string) []string {
@@ -921,7 +1073,7 @@ func queryVectorDBWithSources(ctx context.Context, query string, topK int) ([]Ra
 }
 
 // queryVectorDB preserves compatibility for callers that only need raw content strings.
-func queryVectorDB(ctx context.Context, query string, topK int) ([]string, error) {
+/* func queryVectorDB(ctx context.Context, query string, topK int) ([]string, error) {
 	sources, err := queryVectorDBWithSources(ctx, query, topK)
 	if err != nil || len(sources) == 0 {
 		return nil, err
@@ -932,7 +1084,7 @@ func queryVectorDB(ctx context.Context, query string, topK int) ([]string, error
 		matchedTexts[i] = s.Content
 	}
 	return matchedTexts, nil
-}
+} */
 
 var ragMu sync.Mutex
 

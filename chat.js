@@ -29,6 +29,7 @@ import {
     getRagSources,
     setRagSources,
     linkifyRagCitations,
+    openOversizedDocModal,
 } from "./rag-citation.js";
 
 
@@ -2967,16 +2968,74 @@ if (docInput) {
 
             if (!res.ok) {
                 const errData = await res.json().catch(() => ({}));
+
+                // Render interactive rejection card with clickable paragraph badges when length validation fails
+                if (Array.isArray(errData.issues) && errData.issues.length > 0 && chatBox) {
+                    const rawText = await file.text();
+                    const normText = rawText.replace(/\r\n/g, "\n");
+                    const maxChars = errData.max_chars || 2000;
+
+                    const cardWrapper = document.createElement("div");
+                    cardWrapper.className = "flex justify-center mb-4";
+
+                    const issuesListHtml = errData.issues.map((issue) => {
+                        const lineRange = issue.end_line > issue.start_line
+                            ? `Lines ${issue.start_line}-${issue.end_line}`
+                            : `Line ${issue.start_line}`;
+                        const overCount = issue.char_count - maxChars;
+                        return `
+                            <li class="flex flex-wrap items-baseline gap-1.5">
+                                <button type="button"
+                                    class="oversize-jump-badge inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100/80 dark:bg-[#AF3029]/25 text-[#AF3029] dark:text-[#D14D41] border border-rose-300/80 dark:border-[#AF3029]/45 font-semibold hover:underline hover:scale-[1.02] active:scale-95 transition-all cursor-pointer"
+                                    data-para-index="${issue.paragraph_index}">
+                                    <span>[Paragraph #${issue.paragraph_index}]</span>
+                                </button>
+                                <span>(${lineRange}) · <strong>${issue.char_count}</strong> chars (+${overCount}): 「${escapeHtml(issue.preview)}...」</span>
+                            </li>`;
+                    }).join("");
+
+                    cardWrapper.innerHTML = `
+                        <div class="w-full max-w-2xl p-3.5 rounded-xl bg-[#FFFCF0] dark:bg-[#1C1B1A] border border-[#F2D6D3] dark:border-[#AF3029]/40 text-xs font-mono shadow-xs">
+                            <div class="font-bold mb-1 flex items-center gap-1.5 text-[#AF3029] dark:text-[#D14D41]">
+                                ${WARNING_ICON_HTML}
+                                <span>Rejected "${escapeHtml(file.name)}" — ${errData.issues.length}/${errData.total_paragraphs} paragraph(s) exceed ${maxChars} chars</span>
+                            </div>
+                            <div class="text-[11px] text-[#6F6E69] dark:text-[#878580] mb-2">
+                                Click any badge below to inspect the original text and jump to that paragraph. Split them in your editor and re-upload.
+                            </div>
+                            <ul class="space-y-1.5 text-[#6F6E69] dark:text-[#B7B5AC] leading-relaxed">
+                                ${issuesListHtml}
+                            </ul>
+                        </div>`;
+
+                    cardWrapper.addEventListener("click", (ev) => {
+                        const badge = ev.target.closest(".oversize-jump-badge");
+                        if (!badge) return;
+                        const targetIdx = parseInt(badge.dataset.paraIndex || "0", 10);
+                        openOversizedDocModal({
+                            fileName: file.name,
+                            fullText: normText,
+                            totalParagraphs: errData.total_paragraphs,
+                            maxChars,
+                            issues: errData.issues,
+                            targetParagraphIndex: targetIdx,
+                        });
+                    });
+
+                    chatBox.appendChild(cardWrapper);
+                    chatBox.scrollTop = chatBox.scrollHeight;
+                    return;
+                }
+
                 throw new Error(errData.error || "Document parsing or indexing failed");
             }
 
             // Display indexing success notice in chat box
-            const chatBox = document.getElementById("chat-box");
             if (chatBox) {
                 const noticeHtml = `
                     <div class="flex justify-center mb-4">
                         <div class="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/50 text-xs font-mono">
-                            📚 Document "${file.name}" indexed successfully into knowledge base
+                            📚 Document "${escapeHtml(file.name)}" indexed successfully into knowledge base
                         </div>
                     </div>`;
                 chatBox.insertAdjacentHTML("beforeend", noticeHtml);
