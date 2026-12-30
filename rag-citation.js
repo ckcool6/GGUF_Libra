@@ -1,0 +1,416 @@
+/**
+ * Copyright 2026 Lu ZhiYuan
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/**
+ * rag-citation.js - RAG Document Citation Renderer & Source Viewer
+ */
+
+let currentRagSources = [];
+
+// DOM references for the document viewer modal
+let docViewerModal = null;
+let docViewerFilename = null;
+let docViewerChunkBadge = null;
+let docViewerSimBadge = null;
+let docViewerNotice = null;
+let docViewerContent = null;
+let docViewerPre = null;
+let docViewerJumpBtn = null;
+let closeDocViewerBtn = null;
+
+/**
+ * Initialize document viewer modal listeners and delegated citation click handler
+ */
+export function initRagCitations() {
+    docViewerModal = document.getElementById("doc-viewer-modal");
+    docViewerFilename = document.getElementById("doc-viewer-filename");
+    docViewerChunkBadge = document.getElementById("doc-viewer-chunk-badge");
+    docViewerSimBadge = document.getElementById("doc-viewer-sim-badge");
+    docViewerNotice = document.getElementById("doc-viewer-notice");
+    docViewerContent = document.getElementById("doc-viewer-content");
+    docViewerPre = document.getElementById("doc-viewer-pre");
+    docViewerJumpBtn = document.getElementById("doc-viewer-jump-btn");
+    closeDocViewerBtn = document.getElementById("close-doc-viewer");
+
+    const closeModal = () => {
+        if (!docViewerModal) return;
+        docViewerModal.classList.add("hidden");
+        document.body.style.overflow = "";
+    };
+
+    if (closeDocViewerBtn) {
+        closeDocViewerBtn.addEventListener("click", closeModal);
+    }
+
+    if (docViewerModal) {
+        docViewerModal.addEventListener("click", (e) => {
+            if (e.target === docViewerModal) closeModal();
+        });
+    }
+
+    window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && docViewerModal && !docViewerModal.classList.contains("hidden")) {
+            closeModal();
+        }
+    });
+
+    if (docViewerJumpBtn) {
+        docViewerJumpBtn.addEventListener("click", () => {
+            scrollToHighlightedChunk();
+        });
+    }
+
+    // Event delegation on chat-box so both live-streamed and history-loaded citations work seamlessly
+    const chatBox = document.getElementById("chat-box");
+    if (chatBox) {
+        chatBox.addEventListener("click", (e) => {
+            const badge = e.target.closest(".rag-citation-badge");
+            if (!badge) return;
+
+            e.preventDefault();
+            e.stopPropagation();
+
+            openRagDocModal({
+                file: badge.dataset.ragFile || "",
+                chunkIndex: parseInt(badge.dataset.ragChunkIndex || "0", 10),
+                content: badge.dataset.ragContent || "",
+                similarity: parseFloat(badge.dataset.ragSimilarity || "0"),
+            });
+        });
+    }
+}
+
+export function clearRagSources() {
+    currentRagSources = [];
+}
+
+export function getRagSources() {
+    return currentRagSources;
+}
+
+export function setRagSources(sources) {
+    currentRagSources = Array.isArray(sources) ? sources : [];
+}
+
+/**
+ * Convert [D1], [D2] (and combined forms like [D1, D2]) in HTML into clickable blue citation badges
+ */
+export function linkifyRagCitations(html, sources = currentRagSources) {
+    if (!sources || sources.length === 0) return html;
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+
+    const citationPattern = /\[D(\d+(?:\s*[,，、]\s*D?\d+)*)\]/i;
+    const globalPattern = /\[D(\d+(?:\s*[,，、]\s*D?\d+)*)\]/gi;
+
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+            const parent = node.parentElement;
+            if (!parent) return NodeFilter.FILTER_REJECT;
+
+            if (parent.closest("pre, code, a, button, script, style, .katex")) {
+                return NodeFilter.FILTER_REJECT;
+            }
+
+            return citationPattern.test(node.nodeValue)
+                ? NodeFilter.FILTER_ACCEPT
+                : NodeFilter.FILTER_REJECT;
+        },
+    });
+
+    const textNodes = [];
+    let currentNode;
+    while ((currentNode = walker.nextNode())) {
+        textNodes.push(currentNode);
+    }
+
+    textNodes.forEach((textNode) => {
+        const text = textNode.nodeValue;
+        const regex = new RegExp(globalPattern.source, "gi");
+        const frag = document.createDocumentFragment();
+        let lastIndex = 0;
+        let match;
+
+        while ((match = regex.exec(text)) !== null) {
+            if (match.index > lastIndex) {
+                frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+            }
+
+            const tokens = match[1].split(/\s*[,，、]\s*/);
+            const tempFrag = document.createDocumentFragment();
+            let hasValidCitation = false;
+
+            tokens.forEach((tok) => {
+                const numStr = tok.replace(/^D/i, "").trim();
+                const idx = parseInt(numStr, 10) - 1;
+                const source = sources[idx];
+
+                if (source && source.file) {
+                    hasValidCitation = true;
+
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className =
+                        "rag-citation-badge inline-flex items-center justify-center text-[10px] font-mono font-semibold text-blue-700 dark:text-[#4385BE] bg-blue-100/75 dark:bg-[#205EA6]/25 border border-blue-300/80 dark:border-[#4385BE]/35 rounded px-1.5 py-0.2 mx-0.5 align-super hover:underline hover:scale-105 active:scale-95 transition-all shadow-2xs cursor-pointer select-none";
+
+                    btn.dataset.ragFile = source.file;
+                    btn.dataset.ragChunkIndex = String(source.chunk_index ?? 0);
+                    btn.dataset.ragContent = source.content || "";
+                    btn.dataset.ragSimilarity = String(source.similarity ?? 0);
+
+                    const simPct = source.similarity ? ` | Match ${(source.similarity * 100).toFixed(0)}%` : "";
+                    btn.title = `${source.file} (Chunk #${(source.chunk_index ?? 0) + 1}${simPct}) - Click to jump to source`;
+                    btn.textContent = `[D${numStr}]`;
+
+                    tempFrag.appendChild(btn);
+                } else {
+                    tempFrag.appendChild(document.createTextNode(`[D${numStr}]`));
+                }
+            });
+
+            if (hasValidCitation) {
+                frag.appendChild(tempFrag);
+            } else {
+                frag.appendChild(document.createTextNode(match[0]));
+            }
+
+            lastIndex = regex.lastIndex;
+        }
+
+        if (lastIndex < text.length) {
+            frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+        }
+
+        textNode.parentNode.replaceChild(frag, textNode);
+    });
+
+    return container.innerHTML;
+}
+
+/**
+ * Strip the injected "[File: ...]" or "// [File: ...]" breadcrumb header line from a chunk
+ */
+function stripChunkHeader(chunkText) {
+    if (!chunkText) return "";
+    const firstNewline = chunkText.indexOf("\n");
+    if (firstNewline === -1) return chunkText.trim();
+
+    const firstLine = chunkText.slice(0, firstNewline).trim();
+    if (/^(?:\/\/\s*|#\s*)?\[File:\s*.*\]$/.test(firstLine)) {
+        return chunkText.slice(firstNewline + 1).trim();
+    }
+    return chunkText.trim();
+}
+
+/**
+ * Find the occurrence of `needle` inside `haystack` closest to `expectedPos`
+ */
+function findClosestIndex(haystack, needle, expectedPos) {
+    if (!needle) return -1;
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    let pos = 0;
+
+    while (pos <= haystack.length) {
+        const found = haystack.indexOf(needle, pos);
+        if (found === -1) break;
+        const dist = Math.abs(found - expectedPos);
+        if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = found;
+        }
+        pos = found + Math.max(1, needle.length);
+    }
+    return bestIdx;
+}
+
+/**
+ * Locate the [start, end] character offsets of the cited chunk inside the full original text
+ */
+function findChunkRangeInText(fullText, chunkText, totalChunks, chunkIndex) {
+    const body = stripChunkHeader(chunkText);
+    if (!fullText || !body) return null;
+
+    const ratio = totalChunks > 1 ? chunkIndex / (totalChunks - 1) : 0;
+    const expectedPos = Math.floor(ratio * Math.max(0, fullText.length - body.length));
+
+    // 1. Direct exact substring match
+    const exactIdx = findClosestIndex(fullText, body, expectedPos);
+    if (exactIdx !== -1) {
+        return { start: exactIdx, end: exactIdx + body.length };
+    }
+
+    // 2. Line-anchor fallback (handles minor whitespace normalization across chunk boundaries)
+    const nonEmptyLines = body
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.length >= 4);
+
+    if (nonEmptyLines.length > 0) {
+        const startAnchor = nonEmptyLines[0];
+        const endAnchor = nonEmptyLines[nonEmptyLines.length - 1];
+
+        const startLineIdx = findClosestIndex(fullText, startAnchor, expectedPos);
+        if (startLineIdx !== -1) {
+            // Expand to full start of line
+            const lineStart = fullText.lastIndexOf("\n", startLineIdx);
+            const start = lineStart === -1 ? 0 : lineStart + 1;
+
+            let end = startLineIdx + startAnchor.length;
+            if (nonEmptyLines.length > 1) {
+                const searchWindowEnd = Math.min(fullText.length, startLineIdx + body.length * 2 + 300);
+                const subWindow = fullText.slice(startLineIdx, searchWindowEnd);
+                const relEndIdx = subWindow.lastIndexOf(endAnchor);
+                if (relEndIdx !== -1) {
+                    end = startLineIdx + relEndIdx + endAnchor.length;
+                }
+            }
+            return { start, end };
+        }
+    }
+
+    // 3. Prefix/suffix slice fallback for single-line / sentence-split paragraphs
+    if (body.length >= 24) {
+        const prefix = body.slice(0, Math.min(24, body.length));
+        const suffix = body.slice(-Math.min(24, body.length));
+        const pIdx = findClosestIndex(fullText, prefix, expectedPos);
+        if (pIdx !== -1) {
+            const searchEnd = Math.min(fullText.length, pIdx + body.length + 200);
+            const sIdx = fullText.indexOf(suffix, pIdx + prefix.length);
+            if (sIdx !== -1 && sIdx <= searchEnd) {
+                return { start: pIdx, end: sIdx + suffix.length };
+            }
+            return { start: pIdx, end: Math.min(fullText.length, pIdx + body.length) };
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Scroll smoothly to the highlighted passage and replay the flash animation
+ */
+function scrollToHighlightedChunk() {
+    const markEl = document.getElementById("doc-viewer-highlight");
+    if (!markEl) return;
+
+    markEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    markEl.classList.remove("target-flash");
+    void markEl.offsetWidth; // Force reflow to restart CSS animation
+    markEl.classList.add("target-flash");
+}
+
+/**
+ * Render document content safely via DOM text nodes and highlight [start, end]
+ */
+function renderDocumentWithHighlight(fullText, range, isCodeFile) {
+    if (!docViewerPre) return;
+
+    docViewerPre.innerHTML = "";
+    docViewerPre.className = isCodeFile
+        ? "whitespace-pre-wrap break-words font-mono text-xs sm:text-[13px] leading-relaxed text-gray-800 dark:text-[#CECDC3] m-0"
+        : "whitespace-pre-wrap break-words font-sans text-sm leading-7 text-gray-800 dark:text-[#CECDC3] m-0";
+
+    if (!range || range.start < 0 || range.end <= range.start) {
+        docViewerPre.textContent = fullText;
+        return;
+    }
+
+    const beforeText = fullText.slice(0, range.start);
+    const matchText = fullText.slice(range.start, range.end);
+    const afterText = fullText.slice(range.end);
+
+    if (beforeText) {
+        docViewerPre.appendChild(document.createTextNode(beforeText));
+    }
+
+    const mark = document.createElement("mark");
+    mark.id = "doc-viewer-highlight";
+    mark.className = "rag-highlight-chunk target-flash";
+    mark.textContent = matchText;
+    docViewerPre.appendChild(mark);
+
+    if (afterText) {
+        docViewerPre.appendChild(document.createTextNode(afterText));
+    }
+}
+
+/**
+ * Fetch the persisted original document (or fall back to the archived chunk) and open the viewer modal
+ */
+export async function openRagDocModal({ file, chunkIndex, content, similarity }) {
+    if (!docViewerModal || !docViewerPre) return;
+
+    const isCodeFile = /\.(go|py|pyw|js|jsx|mjs|cjs|cpp|cxx|cc|c|h|hpp)$/i.test(file || "");
+
+    if (docViewerFilename) docViewerFilename.textContent = file || "Document Preview";
+    if (docViewerChunkBadge) docViewerChunkBadge.textContent = `Chunk #${chunkIndex + 1}`;
+    if (docViewerSimBadge) {
+        if (similarity > 0) {
+            docViewerSimBadge.textContent = `Similarity ${(similarity * 100).toFixed(1)}%`;
+            docViewerSimBadge.classList.remove("hidden");
+        } else {
+            docViewerSimBadge.classList.add("hidden");
+        }
+    }
+    if (docViewerNotice) {
+        docViewerNotice.classList.add("hidden");
+        docViewerNotice.textContent = "";
+    }
+
+    docViewerPre.textContent = "Loading original document...";
+    docViewerModal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+
+    try {
+        const res = await fetch(`/api/doc-content?file=${encodeURIComponent(file)}`);
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || `HTTP ${res.status}`);
+        }
+
+        const doc = await res.json();
+        const fullText = doc.content || "";
+        const chunks = Array.isArray(doc.chunks) ? doc.chunks : [];
+        const targetChunk = chunks[chunkIndex] || content || "";
+
+        const range = findChunkRangeInText(fullText, targetChunk, chunks.length, chunkIndex);
+        if (range) {
+            renderDocumentWithHighlight(fullText, range, isCodeFile);
+        } else if (chunks.length > 0) {
+            // Fallback: render ordered chunks if exact text range matching failed
+            let offset = 0;
+            let fallbackStart = 0;
+            let fallbackEnd = 0;
+            const joined = chunks
+                .map((c, idx) => {
+                    if (idx === chunkIndex) {
+                        fallbackStart = offset;
+                        fallbackEnd = offset + c.length;
+                    }
+                    offset += c.length + 2;
+                    return c;
+                })
+                .join("\n\n");
+            renderDocumentWithHighlight(joined, { start: fallbackStart, end: fallbackEnd }, isCodeFile);
+        } else {
+            renderDocumentWithHighlight(fullText, null, isCodeFile);
+        }
+    } catch (err) {
+        // Graceful fallback: show the cited snippet stored in chat history
+        if (docViewerNotice) {
+            docViewerNotice.textContent = `Note: ${err.message} Showing archived cited excerpt instead.`;
+            docViewerNotice.classList.remove("hidden");
+        }
+        const fallbackBody = stripChunkHeader(content) || content || "(No excerpt available)";
+        renderDocumentWithHighlight(fallbackBody, { start: 0, end: fallbackBody.length }, isCodeFile);
+    }
+
+    // Scroll to the highlighted section once the modal layout is painted
+    requestAnimationFrame(() => {
+        scrollToHighlightedChunk();
+    });
+}

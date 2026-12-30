@@ -122,6 +122,62 @@
             </div>
         </div>
     </div>
+
+    <!-- RAG Document Source Viewer Modal -->
+    <div id="doc-viewer-modal"
+        class="hidden fixed inset-0 z-[65] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in">
+        <div
+            class="bg-white dark:bg-[#1e1f20] w-full max-w-4xl h-[82vh] flex flex-col rounded-2xl shadow-2xl mx-4 border border-gray-100 dark:border-gray-800 overflow-hidden">
+            <!-- Modal Header -->
+            <div class="p-4 px-5 border-b border-gray-100 dark:border-gray-800 flex justify-between items-center gap-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="text-blue-600 dark:text-[#4385BE] shrink-0">📄</span>
+                    <h3 id="doc-viewer-filename" class="font-bold text-sm text-gray-800 dark:text-gray-200 truncate">
+                        Document Preview
+                    </h3>
+                    <span id="doc-viewer-chunk-badge"
+                        class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-blue-50 dark:bg-[#205EA6]/25 text-blue-700 dark:text-[#4385BE] border border-blue-200/70 dark:border-[#4385BE]/30 shrink-0">
+                        Chunk #1
+                    </span>
+                    <span id="doc-viewer-sim-badge"
+                        class="hidden sm:inline-block text-[11px] font-mono px-2 py-0.5 rounded-md bg-gray-100 dark:bg-white/5 text-gray-500 dark:text-gray-400 shrink-0">
+                    </span>
+                </div>
+
+                <div class="flex items-center gap-2 shrink-0">
+                    <button id="doc-viewer-jump-btn" type="button"
+                        class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-[#205EA6]/20 dark:hover:bg-[#205EA6]/35 text-blue-700 dark:text-[#4385BE] border border-blue-200/70 dark:border-[#4385BE]/30 transition-colors cursor-pointer">
+                        Locate Highlight
+                    </button>
+                    <button id="close-doc-viewer" type="button"
+                        class="p-1.5 hover:bg-gray-100 dark:hover:bg-white/5 rounded-full text-gray-500 dark:text-gray-400 transition-colors">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path d="M6 18L18 6M6 6l12 12" stroke-width="2" stroke-linecap="round"
+                                stroke-linejoin="round"></path>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Fallback / Cache Notice Banner -->
+            <div id="doc-viewer-notice"
+                class="hidden px-5 py-2 text-xs font-mono bg-amber-50/80 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-b border-amber-200/70 dark:border-amber-700/30">
+            </div>
+
+            <!-- Scrollable Document Body -->
+            <div id="doc-viewer-content" class="flex-1 min-h-0 overflow-y-auto p-6 bg-gray-50/70 dark:bg-[#131415]">
+                <pre id="doc-viewer-pre"
+                    class="whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-800 dark:text-[#CECDC3] m-0"></pre>
+            </div>
+
+            <!-- Modal Footer -->
+            <div
+                class="px-5 py-3 text-center text-[11px] font-mono text-gray-400 border-t border-gray-100 dark:border-gray-800">
+                Highlighted region indicates the retrieved passage referenced by the AI response.
+            </div>
+        </div>
+    </div>
+
     <!-- In-page search popup panel -->
     <div id="page-search-panel"
         class="hidden absolute top-16 right-6 z-50 w-80 bg-white dark:bg-[#1e1f20] border border-gray-200 dark:border-gray-700 rounded-2xl shadow-xl flex flex-col animate-fade-in overflow-hidden">

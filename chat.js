@@ -23,6 +23,13 @@ import {
     loadSearchSettings,
     saveSearchSettings,
 } from "./search-web.js";
+import {
+    initRagCitations,
+    clearRagSources,
+    getRagSources,
+    setRagSources,
+    linkifyRagCitations,
+} from "./rag-citation.js";
 
 
 //=====================================icons===================================================
@@ -612,7 +619,7 @@ window.onload = async () => {
 
     const savedTheme = localStorage.getItem("theme");
     initWebSearch();
-
+    initRagCitations();
 
     if (
         savedTheme === "dark" ||
@@ -729,6 +736,9 @@ async function loadHistory() {
                     const isMergeContext = typeof m.content === "string" && m.content.startsWith("[Context]");
 
                     let bubbleInnerHtml = content;
+                    if (!isMergeContext && Array.isArray(m.rag_sources) && m.rag_sources.length > 0) {
+                        bubbleInnerHtml = linkifyRagCitations(bubbleInnerHtml, m.rag_sources);
+                    }
                     let extraCardClass = "";
 
                     if (isMergeContext) {
@@ -874,6 +884,7 @@ if (input) {
 
 async function send() {
     clearSearchSources();
+    clearRagSources();
 
     if (sendBtn.classList.contains("is-loading")) {
         if (chatAbortController) {
@@ -1030,6 +1041,9 @@ const streamChunkHandlers = {
         if (loadingTextSpan) {
             loadingTextSpan.innerText = "Thinking...";
         }
+    },
+    rag_sources: (json, ctx) => {
+        setRagSources(json.rag_sources);
     },
     model: (json, ctx) => {
         ctx.modelName = json.model.split("/").pop().split("\\").pop();
@@ -1240,6 +1254,10 @@ function finalizeAiBubble(ctx) {
     const sources = getSearchSources();
     if (sources && sources.length > 0) {
         renderedHtml = linkifyCitations(renderedHtml, sources);
+    }
+    const ragSources = getRagSources();
+    if (ragSources && ragSources.length > 0) {
+        renderedHtml = linkifyRagCitations(renderedHtml, ragSources);
     }
     ctx.aiBubbleDiv.innerHTML = renderedHtml;
 

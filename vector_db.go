@@ -6,6 +6,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -786,6 +789,56 @@ func splitRunesByTokenBudget(text string, maxTokens, overlap int) []string {
 	return chunks
 }
 
+const ragDocsDir = "./rag_docs"
+
+// StoredRagDoc persists the normalized original document and its ordered chunks on disk
+// so the frontend viewer can jump to and highlight cited sections.
+type StoredRagDoc struct {
+	FileName string   `json:"file_name"`
+	Content  string   `json:"content"`
+	Chunks   []string `json:"chunks"`
+}
+
+// getRagDocPath returns a collision-free, path-traversal-safe file path for a document name.
+func getRagDocPath(filename string) string {
+	sum := sha256.Sum256([]byte(filename))
+	return filepath.Join(ragDocsDir, hex.EncodeToString(sum[:12])+".json")
+}
+
+// saveRagDocSource persists the normalized document text and chunks for jump-to-source preview.
+func saveRagDocSource(filename string, normalizedContent string, chunks []string) error {
+	if err := os.MkdirAll(ragDocsDir, 0755); err != nil {
+		return fmt.Errorf("failed to create %s directory: %w", ragDocsDir, err)
+	}
+
+	doc := StoredRagDoc{
+		FileName: filename,
+		Content:  normalizedContent,
+		Chunks:   chunks,
+	}
+
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(getRagDocPath(filename), data, 0644)
+}
+
+// loadRagDocSource loads the persisted original document and chunks by filename.
+func loadRagDocSource(filename string) (*StoredRagDoc, error) {
+	data, err := os.ReadFile(getRagDocPath(filename))
+	if err != nil {
+		return nil, err
+	}
+
+	var doc StoredRagDoc
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	return &doc, nil
+}
+
 func addChunksToVectorDB(ctx context.Context, chunks []string, filename string) error {
 	ragMu.Lock()
 	col := ragCollection
@@ -801,7 +854,8 @@ func addChunksToVectorDB(ctx context.Context, chunks []string, filename string) 
 			ID:      fmt.Sprintf("%s_%d_%d", filename, time.Now().UnixNano(), i),
 			Content: chunk,
 			Metadata: map[string]string{
-				"file": filename,
+				"file":        filename,
+				"chunk_index": strconv.Itoa(i), // Store 0-based chunk index for jump-to-source
 			},
 		}
 	}
@@ -809,7 +863,9 @@ func addChunksToVectorDB(ctx context.Context, chunks []string, filename string) 
 	return col.AddDocuments(ctx, docs, 4)
 }
 
-func queryVectorDB(ctx context.Context, query string, topK int) ([]string, error) {
+// queryVectorDBWithSources retrieves relevant chunks above the similarity threshold
+// along with citation metadata ([D1], [D2], ...) for frontend jump-to-source linking.
+func queryVectorDBWithSources(ctx context.Context, query string, topK int) ([]RagSourceItem, error) {
 	ragMu.Lock()
 	col := ragCollection
 	ragMu.Unlock()
@@ -834,29 +890,54 @@ func queryVectorDB(ctx context.Context, query string, topK int) ([]string, error
 		return nil, err
 	}
 
-	// =========================================================================
-	// Core addition: Similarity threshold filtering
-	// =========================================================================
-	// Set the minimum threshold (typically between 0.40 and 0.55 depending on your embedding model)
+	// Set the minimum threshold (typically between 0.40 and 0.55 depending on your embedding model).
 	const minSimilarity float32 = 0.45
 
-	var matchedTexts []string
+	var matchedSources []RagSourceItem
 	for _, res := range results {
-		// Log similarity score to calibrate the threshold during testing
+		// Log similarity score to calibrate the threshold during testing.
 		logPrintf("[RAG Debug] Doc: %s | Similarity: %.4f (Threshold: %.2f)\n", res.ID, res.Similarity, minSimilarity)
 
-		// Only include documents that pass the relevance threshold
+		// Only include documents that pass the relevance threshold.
 		if res.Similarity >= minSimilarity {
-			matchedTexts = append(matchedTexts, res.Content)
+			chunkIdx := 0
+			if idxStr, ok := res.Metadata["chunk_index"]; ok {
+				if parsed, convErr := strconv.Atoi(idxStr); convErr == nil {
+					chunkIdx = parsed
+				}
+			}
+
+			matchedSources = append(matchedSources, RagSourceItem{
+				Index:      len(matchedSources) + 1,
+				File:       res.Metadata["file"],
+				ChunkIndex: chunkIdx,
+				Content:    res.Content,
+				Similarity: res.Similarity,
+			})
 		}
 	}
 
+	return matchedSources, nil
+}
+
+// queryVectorDB preserves compatibility for callers that only need raw content strings.
+func queryVectorDB(ctx context.Context, query string, topK int) ([]string, error) {
+	sources, err := queryVectorDBWithSources(ctx, query, topK)
+	if err != nil || len(sources) == 0 {
+		return nil, err
+	}
+
+	matchedTexts := make([]string, len(sources))
+	for i, s := range sources {
+		matchedTexts[i] = s.Content
+	}
 	return matchedTexts, nil
 }
 
 var ragMu sync.Mutex
 
-// ClearVectorDB clears the in-memory collections and permanently removes persisted data and all .gob files from disk.
+// ClearVectorDB clears the in-memory collections and permanently removes persisted data,
+// stored original RAG documents, and all .gob files from disk.
 func ClearVectorDB() error {
 	ragMu.Lock()
 	defer ragMu.Unlock()
@@ -867,6 +948,11 @@ func ClearVectorDB() error {
 	// Delete the persistence directory generated by chromem-go.
 	if err := os.RemoveAll("./chromem_db"); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("failed to remove ./chromem_db directory: %w", err)
+	}
+
+	// Delete persisted raw documents used for jump-to-source viewing.
+	if err := os.RemoveAll(ragDocsDir); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to remove %s directory: %w", ragDocsDir, err)
 	}
 
 	// Scan and remove all .gob files in the current working directory.

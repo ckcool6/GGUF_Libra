@@ -3,6 +3,7 @@
 
 package main
 
+// In types.go, update Message struct:
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -10,8 +11,9 @@ type Message struct {
 	// omitempty omits this field from the generated JSON if no image is present.
 	Image string `json:"image,omitempty"`
 
-	Archives [][]Message `json:"archives,omitempty"`
-	Abstract string      `json:"abstract,omitempty"`
+	Archives   [][]Message     `json:"archives,omitempty"`
+	Abstract   string          `json:"abstract,omitempty"`
+	RagSources []RagSourceItem `json:"rag_sources,omitempty"` // Persisted RAG citation sources
 
 	Branch    string  `json:"branch,omitempty"` // "main" or "side"
 	CreatedAt int64   `json:"created_at"`
@@ -88,4 +90,13 @@ type SearchGatewayResponse struct {
 	SearchedAt       string             `json:"searched_at"`
 	RemainingCredits int                `json:"remaining_credits"`
 	OptimizedQuery   string             `json:"optimized_query"`
+}
+
+// RagSourceItem represents a retrieved document chunk used for [D1], [D2] citations.
+type RagSourceItem struct {
+	Index      int     `json:"index"`       // 1-based citation number
+	File       string  `json:"file"`        // Original filename
+	ChunkIndex int     `json:"chunk_index"` // 0-based chunk index in the document
+	Content    string  `json:"content"`     // Chunk text snippet
+	Similarity float32 `json:"similarity"`  // Cosine similarity score
 }

@@ -182,17 +182,17 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 		ctx = context.WithValue(ctx, "auth_header", "Bearer "+body.CustomKey)
 	}
 
-	matchedDocs, vErr := queryVectorDB(ctx, body.Message, 5)
+	ragSources, vErr := queryVectorDBWithSources(ctx, body.Message, 5)
 
 	logPrintln("====================== RAG Vector Debug Info ============================")
 	logPrintf("User query: %s\n", body.Message)
 	if vErr != nil {
 		logPrintf("%s Retrieval error: %v\n", tagWarn, vErr)
-	} else if len(matchedDocs) == 0 {
+	} else if len(ragSources) == 0 {
 		logPrintf("%s \033[38;2;230;130;50mMissed\033[0m No relevant snippets matched\n", tagInfo)
 	} else {
-		logPrintf("%s Retrieval successful, \033[1;34mmatched\033[0m %d snippet(s)\n", tagOK, len(matchedDocs))
-		logPrintf("%s Preview of first matched snippet:\n%s\n", tagInfo, matchedDocs[0])
+		logPrintf("%s Retrieval successful, \033[1;34mmatched\033[0m %d snippet(s)\n", tagOK, len(ragSources))
+		logPrintf("%s Preview of first matched snippet:\n%s\n", tagInfo, ragSources[0].Content)
 	}
 	logPrintln("=========================================================================")
 
@@ -323,11 +323,14 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 		promptPrefix.WriteString(thoughtChainSnippet)
 	}
 
-	// Vector DB reference documents
-	if vErr == nil && len(matchedDocs) > 0 {
+	// Vector DB reference documents formatted with [D1], [D2] citation markers
+	if vErr == nil && len(ragSources) > 0 {
 		promptPrefix.WriteString("[Reference Context]:\n")
-		promptPrefix.WriteString(strings.Join(matchedDocs, "\n---\n"))
-		promptPrefix.WriteString("\n\n")
+		for _, src := range ragSources {
+			promptPrefix.WriteString(fmt.Sprintf("Document [D%d] (File: %s | Chunk #%d):\n%s\n---\n",
+				src.Index, src.File, src.ChunkIndex+1, src.Content))
+		}
+		promptPrefix.WriteString("Citation Instructions: When referencing the document excerpts above, cite them individually using separate brackets like [D1] or [D1][D2] (do NOT combine them like [D1, D2]).\n\n")
 	}
 
 	// Web Search reference results
@@ -405,17 +408,18 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Streaming transfer and post-processing
-	aiFullContent, stats, streamSuccess := forwardStreamData(w, r, resp.Body, searchSources, remainingCredits)
+	aiFullContent, stats, streamSuccess := forwardStreamData(w, r, resp.Body, searchSources, ragSources, remainingCredits)
 
 	if streamSuccess || aiFullContent != "" {
 		mu.Lock()
 		localChain.DialogContent.ChatHistory = append(localChain.DialogContent.ChatHistory, Message{
-			Role:      "assistant",
-			Content:   aiFullContent,
-			CreatedAt: time.Now().UnixMilli(),
-			Model:     stats.Model,
-			Tokens:    stats.Tokens,
-			Elapsed:   stats.Elapsed,
+			Role:       "assistant",
+			Content:    aiFullContent,
+			RagSources: ragSources, // Persist RAG sources for clickable citations in history
+			CreatedAt:  time.Now().UnixMilli(),
+			Model:      stats.Model,
+			Tokens:     stats.Tokens,
+			Elapsed:    stats.Elapsed,
 		})
 		localChain.NeedsSummary = true
 		mu.Unlock()
@@ -791,7 +795,7 @@ type streamStats struct {
 	Elapsed float64
 }
 
-func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadCloser, sources []SearchSourceItem, credits int) (string, streamStats, bool) {
+func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadCloser, sources []SearchSourceItem, ragSources []RagSourceItem, credits int) (string, streamStats, bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -816,6 +820,17 @@ func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadC
 			"remaining_credits": credits,
 		})
 		fmt.Fprintf(w, "data: %s\n\n", string(sourcesPayload))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	// Emit RAG document citation metadata at the beginning of the SSE stream
+	if len(ragSources) > 0 {
+		ragPayload, _ := json.Marshal(map[string]interface{}{
+			"rag_sources": ragSources,
+		})
+		fmt.Fprintf(w, "data: %s\n\n", string(ragPayload))
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -1101,6 +1116,12 @@ func uploadDocHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Persist normalized source text and ordered chunks for jump-to-source preview
+	normalizedText := string(bytes.ReplaceAll(fileBytes, []byte("\r\n"), []byte("\n")))
+	if saveErr := saveRagDocSource(header.Filename, normalizedText, chunks); saveErr != nil {
+		logPrintf("%s Warning: failed to persist raw document source for '%s': %v\n", tagWarn, header.Filename, saveErr)
+	}
+
 	logPrintf("%s Extracted %d syntax chunks from \"%s\" and indexed into vector DB\n", tagOK, len(chunks), header.Filename)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1275,4 +1296,31 @@ func apiSearchCreditsHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	io.Copy(w, resp.Body)
+}
+
+// apiDocContentHandler returns the persisted original document and chunks for frontend citation preview.
+func apiDocContentHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	fileName := r.URL.Query().Get("file")
+	if strings.TrimSpace(fileName) == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Missing file parameter"})
+		return
+	}
+
+	doc, err := loadRagDocSource(fileName)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{
+			"error": "Original document is unavailable (it may have been cleared when switching or resetting sessions).",
+		})
+		return
+	}
+
+	json.NewEncoder(w).Encode(doc)
 }

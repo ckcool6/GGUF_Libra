@@ -17,5 +17,5 @@ chromem_db
 *.syso
 chain_history.json
 
-
+rag_docs/
 .vscode/

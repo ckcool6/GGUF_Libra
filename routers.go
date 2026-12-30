@@ -686,6 +686,7 @@ func registerRoutes() {
 	http.HandleFunc("/api/search/credits", apiSearchCreditsHandler)
 
 	http.HandleFunc("/api/upload-doc", uploadDocHandler)
+	http.HandleFunc("/api/doc-content", apiDocContentHandler)
 	http.HandleFunc("/api/edit-latest-ai", editLatestAiHandler)
 
 	// ==================== SESSION CRUD ROUTES ====================

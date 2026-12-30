@@ -1182,3 +1182,45 @@ body.has-wallpaper #chat-minimap {
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
 }
+
+/* ========================================================================== */
+/* RAG DOCUMENT CITATION HIGHLIGHTING                                         */
+/* ========================================================================== */
+
+.rag-highlight-chunk {
+    background-color: rgba(59, 130, 246, 0.16);
+    border-left: 3px solid #205EA6;
+    color: inherit;
+    padding: 2px 6px;
+    border-radius: 4px;
+    display: inline;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+}
+
+.dark-mode-active .rag-highlight-chunk {
+    background-color: rgba(67, 133, 190, 0.22);
+    border-left-color: #4385BE;
+}
+
+#doc-viewer-content {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 0, 0, 0.15) transparent;
+}
+
+#doc-viewer-content::-webkit-scrollbar {
+    width: 6px;
+}
+
+#doc-viewer-content::-webkit-scrollbar-thumb {
+    background-color: rgba(0, 0, 0, 0.15);
+    border-radius: 9999px;
+}
+
+.dark-mode-active #doc-viewer-content {
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.dark-mode-active #doc-viewer-content::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.18);
+}
