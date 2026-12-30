@@ -413,13 +413,14 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	if streamSuccess || aiFullContent != "" {
 		mu.Lock()
 		localChain.DialogContent.ChatHistory = append(localChain.DialogContent.ChatHistory, Message{
-			Role:       "assistant",
-			Content:    aiFullContent,
-			RagSources: ragSources, // Persist RAG sources for clickable citations in history
-			CreatedAt:  time.Now().UnixMilli(),
-			Model:      stats.Model,
-			Tokens:     stats.Tokens,
-			Elapsed:    stats.Elapsed,
+			Role:          "assistant",
+			Content:       aiFullContent,
+			RagSources:    ragSources,    // Persist RAG sources for clickable citations in history
+			SearchSources: searchSources, // Persist web search sources for clickable citations in history
+			CreatedAt:     time.Now().UnixMilli(),
+			Model:         stats.Model,
+			Tokens:        stats.Tokens,
+			Elapsed:       stats.Elapsed,
 		})
 		localChain.NeedsSummary = true
 		mu.Unlock()

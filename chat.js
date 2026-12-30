@@ -736,8 +736,13 @@ async function loadHistory() {
                     const isMergeContext = typeof m.content === "string" && m.content.startsWith("[Context]");
 
                     let bubbleInnerHtml = content;
-                    if (!isMergeContext && Array.isArray(m.rag_sources) && m.rag_sources.length > 0) {
-                        bubbleInnerHtml = linkifyRagCitations(bubbleInnerHtml, m.rag_sources);
+                    if (!isMergeContext) {
+                        if (Array.isArray(m.search_sources) && m.search_sources.length > 0) {
+                            bubbleInnerHtml = linkifyCitations(bubbleInnerHtml, m.search_sources);
+                        }
+                        if (Array.isArray(m.rag_sources) && m.rag_sources.length > 0) {
+                            bubbleInnerHtml = linkifyRagCitations(bubbleInnerHtml, m.rag_sources);
+                        }
                     }
                     let extraCardClass = "";
 

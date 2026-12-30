@@ -11,9 +11,10 @@ type Message struct {
 	// omitempty omits this field from the generated JSON if no image is present.
 	Image string `json:"image,omitempty"`
 
-	Archives   [][]Message     `json:"archives,omitempty"`
-	Abstract   string          `json:"abstract,omitempty"`
-	RagSources []RagSourceItem `json:"rag_sources,omitempty"` // Persisted RAG citation sources
+	Archives      [][]Message        `json:"archives,omitempty"`
+	Abstract      string             `json:"abstract,omitempty"`
+	RagSources    []RagSourceItem    `json:"rag_sources,omitempty"`    // Persisted RAG citation sources
+	SearchSources []SearchSourceItem `json:"search_sources,omitempty"` // Persisted web search citation sources
 
 	Branch    string  `json:"branch,omitempty"` // "main" or "side"
 	CreatedAt int64   `json:"created_at"`
