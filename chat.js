@@ -2354,7 +2354,10 @@ async function downloadChat() {
                 branchLabel += " (Discarded)";
             }
 
-            const roleLabel = m.role === "user" ? `[User [${branchLabel}]]` : `[AI [${branchLabel}]]`;
+            const modelSuffix = m.model ? ` · ${m.model}` : "";
+            const roleLabel = m.role === "user"
+                ? `[User [${branchLabel}]]`
+                : `[AI [${branchLabel}]${modelSuffix}]`;
 
             let text = `${roleLabel}\n${(m.content || "").trim()}\n\n`;
 
@@ -2390,7 +2393,10 @@ async function downloadChat() {
                 m.archives.forEach((branchMsgs, bIdx) => {
                     content += `>>> [Archived Merged Side Branch #${bIdx + 1} Under Message #${index + 1}] <<<\n\n`;
                     branchMsgs.forEach((archivedMsg) => {
-                        const role = archivedMsg.role === "user" ? "[User [Side Branch (Merged)]]" : "[AI [Side Branch (Merged)]]";
+                        const modelSuffix = archivedMsg.model ? ` · ${archivedMsg.model}` : "";
+                        const role = archivedMsg.role === "user"
+                            ? "[User [Side Branch (Merged)]]"
+                            : `[AI [Side Branch (Merged)]${modelSuffix}]`;
                         content += `${role}\n${(archivedMsg.content || "").trim()}\n\n`;
                     });
                     content += `>>> [End of Merged Side Branch #${bIdx + 1}] <<<\n\n`;
