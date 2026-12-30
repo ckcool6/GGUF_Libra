@@ -516,12 +516,15 @@ func apiHistoryHandler(w http.ResponseWriter, r *http.Request) {
 
 	history := []Message{}
 
-	var collectMessages func(node *chatChain)
+	var collectMessages func(node *chatChain, parentLastIdx int)
 
-	collectMessages = func(node *chatChain) {
+	collectMessages = func(node *chatChain, parentLastIdx int) {
 		if node == nil {
 			return
 		}
+
+		nextParentIdx := parentLastIdx
+		nodeMsgs := []Message{}
 
 		if node.DialogContent != nil && len(node.DialogContent.ChatHistory) > 0 {
 			branchType := getCurrentBranchName(node)
@@ -531,7 +534,6 @@ func apiHistoryHandler(w http.ResponseWriter, r *http.Request) {
 				nodePrompt = config.Active
 			}
 
-			nodeMsgs := []Message{}
 			for _, msg := range node.DialogContent.ChatHistory {
 				if msg.Role != "system" {
 					msg.Branch = branchType
@@ -540,35 +542,42 @@ func apiHistoryHandler(w http.ResponseWriter, r *http.Request) {
 					nodeMsgs = append(nodeMsgs, msg)
 				}
 			}
+		}
 
-			if len(nodeMsgs) > 0 {
-				lastIdx := len(nodeMsgs) - 1
-				if !node.NeedsSummary {
-					nodeMsgs[lastIdx].Abstract = node.DialogAbstract
-				}
+		if len(nodeMsgs) > 0 {
+			lastIdx := len(nodeMsgs) - 1
+			if !node.NeedsSummary {
+				nodeMsgs[lastIdx].Abstract = node.DialogAbstract
+			}
 
-				if len(node.HistoryArchives) > 0 {
-					for _, archChain := range node.HistoryArchives {
-						archMsgs := extractAllMessages(archChain)
-						nodeMsgs[lastIdx].Archives = append(nodeMsgs[lastIdx].Archives, archMsgs)
-					}
-				}
-			} else if len(node.HistoryArchives) > 0 && len(history) > 0 {
-				prevIdx := len(history) - 1
+			if len(node.HistoryArchives) > 0 {
 				for _, archChain := range node.HistoryArchives {
 					archMsgs := extractAllMessages(archChain)
-					history[prevIdx].Archives = append(history[prevIdx].Archives, archMsgs)
+					nodeMsgs[lastIdx].Archives = append(nodeMsgs[lastIdx].Archives, archMsgs)
 				}
 			}
 
 			history = append(history, nodeMsgs...)
+			nextParentIdx = len(history) - 1
+		} else if len(node.HistoryArchives) > 0 {
+			targetIdx := parentLastIdx
+			if targetIdx < 0 || targetIdx >= len(history) {
+				targetIdx = len(history) - 1
+			}
+			if targetIdx >= 0 {
+				for _, archChain := range node.HistoryArchives {
+					archMsgs := extractAllMessages(archChain)
+					history[targetIdx].Archives = append(history[targetIdx].Archives, archMsgs)
+				}
+			}
 		}
 
-		collectMessages(node.DialogSide)
-		collectMessages(node.DialogMain)
+		collectMessages(node.DialogSide, nextParentIdx)
+		collectMessages(node.DialogMain, nextParentIdx)
 	}
 
-	collectMessages(rootChain)
+	collectMessages(rootChain, -1)
+
 	sort.SliceStable(history, func(i, j int) bool {
 		if history[i].CreatedAt == 0 || history[j].CreatedAt == 0 {
 			return false
