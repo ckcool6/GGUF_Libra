@@ -91,7 +91,7 @@
     <div id="archive-modal"
         class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm">
         <div
-            class="bg-white dark:bg-[#1e1f20] w-full max-w-2xl h-[80vh] flex flex-col rounded-2xl shadow-2xl mx-4 overflow-hidden">
+            class="bg-white dark:bg-[#1e1f20] w-full max-w-3xl h-[80vh] flex flex-col rounded-2xl shadow-2xl mx-4 overflow-hidden">
             <div class="p-4 border-b border-gray-100 dark:border-gray-800 flex justify-between items-center">
                 <h3 class="font-bold text-gray-800 dark:text-gray-200 flex items-center gap-2">
                     <span>📂</span> Side Branch Archives
@@ -102,8 +102,20 @@
                     </svg>
                 </button>
             </div>
-            <div id="archive-content" class="flex-1 overflow-y-auto p-6 space-y-6 bg-gray-50 dark:bg-[#131415]">
-                <!-- Archived dialogues will be rendered here -->
+            <div class="flex-1 min-h-0 flex relative bg-gray-50 dark:bg-[#131415] overflow-hidden">
+                <!-- Left Archive Minimap -->
+                <div id="archive-minimap"
+                    class="hidden sm:flex w-20 shrink-0 flex-col select-none my-3 ml-3 rounded-xl bg-black/[0.02] dark:bg-white/[0.02] hover:bg-black/[0.04] dark:hover:bg-white/[0.04] border border-black/5 dark:border-white/5 transition-colors duration-200">
+                    <div id="archive-minimap-viewport" class="relative w-full flex-1 overflow-hidden cursor-pointer">
+                        <canvas id="archive-minimap-canvas" class="w-full h-full block"></canvas>
+                        <div id="archive-minimap-slider"
+                            class="absolute left-0 w-full rounded-md bg-black/10 dark:bg-white/10 hover:bg-black/20 dark:hover:bg-white/15 border border-black/10 dark:border-white/15 cursor-grab active:cursor-grabbing transition-colors pointer-events-auto">
+                        </div>
+                    </div>
+                </div>
+                <div id="archive-content" class="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
+                    <!-- Archived dialogues will be rendered here -->
+                </div>
             </div>
             <div class="p-4 text-center text-xs text-gray-400 border-t border-gray-100 dark:border-gray-800">
                 This is the original dialogue history merged into the main branch, kept for reference only.

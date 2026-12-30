@@ -2162,16 +2162,32 @@ function showArchiveModal(archives) {
         // Render each message in the branch
         branch.forEach((msg) => {
             const isUser = msg.role === "user";
+            const isDiscarded = Boolean(msg.discarded);
             const msgDiv = document.createElement("div");
-            msgDiv.className = `flex ${isUser ? "justify-end" : "justify-start"} mb-4`;
+
+            // Preserve side-branch class and branch group so archive minimap keeps the green highlight
+            msgDiv.className = `message-row flex ${isUser ? "justify-end" : "justify-start"} mb-4 ${isDiscarded ? "is-discarded" : "is-side-msg"}`;
+            msgDiv.dataset.branchGroup = String(index);
 
             const bubbleClasses = isUser
-                ? "bg-[#205EA6] text-[#FFFCF0] border-transparent"
-                : "bg-white dark:bg-[#1C1B1A] text-gray-800 dark:text-[#CECDC3] border-gray-200/80 dark:border-[#282726] markdown-body";
+                ? "user-bubble bg-[#205EA6] text-[#FFFCF0] border-transparent"
+                : "ai-bubble bg-white dark:bg-[#1C1B1A] text-gray-800 dark:text-[#CECDC3] border-gray-200/80 dark:border-[#282726] markdown-body";
+
+            let bubbleInnerHtml = "";
+            if (isUser) {
+                if (msg.image) {
+                    bubbleInnerHtml += `<img src="data:image/jpeg;base64,${msg.image}" class="max-w-64 max-h-48 w-auto h-auto object-cover rounded-lg mb-2 shadow-xs border border-black/5 dark:border-white/5">`;
+                }
+                if (msg.content) {
+                    bubbleInnerHtml += `<div>${formatUserText(msg.content)}</div>`;
+                }
+            } else {
+                bubbleInnerHtml = safeMarkdownParse(msg.content || "");
+            }
 
             msgDiv.innerHTML = `
                 <div class="p-3.5 rounded-2xl max-w-[85%] text-[15px] leading-relaxed shadow-xs border ${bubbleClasses}">
-                    ${isUser ? formatUserText(msg.content) : safeMarkdownParse(msg.content)}
+                    ${bubbleInnerHtml}
                 </div>
             `;
             contentContainer.appendChild(msgDiv);
@@ -2185,6 +2201,12 @@ function showArchiveModal(archives) {
     // Show modal and disable background page scrolling
     modal.classList.remove("hidden");
     document.body.style.overflow = "hidden";
+    contentContainer.scrollTop = 0;
+
+    // Render archive minimap after modal becomes visible and layout is computed
+    requestAnimationFrame(() => {
+        archiveMinimap?.renderMinimap();
+    });
 
     // Handle modal close
     const closeBtn = document.getElementById("close-archive");
@@ -3709,22 +3731,12 @@ function initLifeline() {
 
 initLifeline();
 
-// ==================== LEFT MINIMAP ENGINE ====================
-
-const minimapContainer = document.getElementById("chat-minimap");
-const minimapViewport = document.getElementById("minimap-viewport");
-const minimapCanvas = document.getElementById("minimap-canvas");
-const minimapSlider = document.getElementById("minimap-slider");
+// ==================== REUSABLE MINIMAP ENGINE ====================
 
 // Fixed readable scale (similar to VS Code minimap density)
 const MINIMAP_SCALE = 0.18;
 const MIN_SLIDER_HEIGHT = 28;
-
-let isDraggingMinimap = false;
-let justDraggedMinimap = false;
-let minimapDragStartY = 0;
-let minimapScrollStartTop = 0;
-let currentCanvasOffset = 0;
+const MINIMAP_THROTTLE_MS = 120;
 
 /**
  * Deterministic pseudo-random generator [0, 1) to prevent line flicker on re-render
@@ -3742,164 +3754,6 @@ function getMinimapSliderHeight(totalHeight, clientHeight, viewportHeight) {
         return Math.min(viewportHeight, Math.max(MIN_SLIDER_HEIGHT, clientHeight * MINIMAP_SCALE));
     }
     return Math.max(MIN_SLIDER_HEIGHT, Math.min(viewportHeight * 0.8, clientHeight * MINIMAP_SCALE));
-}
-
-/**
- * Prepare & Measure: Initialize high-DPI canvas, collect DOM layout metrics, and sync slider
- */
-function renderMinimap() {
-    if (!minimapCanvas || !chatBox || !minimapContainer || !minimapViewport) return;
-    if (window.getComputedStyle(minimapContainer).display === "none") return;
-
-    const totalHeight = chatBox.scrollHeight;
-    const viewportRect = minimapViewport.getBoundingClientRect();
-    if (viewportRect.height <= 0 || viewportRect.width <= 0) return;
-
-    minimapContainer.style.opacity = "1";
-    minimapContainer.style.pointerEvents = "auto";
-
-    // Compute logical canvas dimensions and adapt for high-DPI displays
-    const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
-    const canvasLogicalHeight = Math.max(viewportRect.height, contentMinimapHeight);
-    const canvasLogicalWidth = viewportRect.width;
-    const dpr = window.devicePixelRatio || 1;
-
-    minimapCanvas.width = Math.round(canvasLogicalWidth * dpr);
-    minimapCanvas.height = Math.round(canvasLogicalHeight * dpr);
-    minimapCanvas.style.width = `${canvasLogicalWidth}px`;
-    minimapCanvas.style.height = `${canvasLogicalHeight}px`;
-    minimapCanvas.style.willChange = "transform";
-
-    if (minimapSlider) {
-        minimapSlider.style.top = "0px";
-        minimapSlider.style.zIndex = "10";
-        minimapSlider.style.willChange = "transform";
-    }
-
-    const ctx = minimapCanvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, canvasLogicalWidth, canvasLogicalHeight);
-
-    // Scan DOM to extract pure geometry and semantic type for each message row
-    const chatBoxRect = chatBox.getBoundingClientRect();
-    const chatScrollTop = chatBox.scrollTop;
-    const items = [];
-
-    chatBox.querySelectorAll(".message-row").forEach((row, rowIndex) => {
-        const bubble = row.querySelector(".user-bubble, .ai-bubble");
-        if (!bubble) return;
-
-        const bubbleRect = bubble.getBoundingClientRect();
-        if (bubbleRect.height <= 0) return;
-
-        const top = (bubbleRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE;
-        const height = Math.max(7, bubbleRect.height * MINIMAP_SCALE);
-
-        let type = "ai";
-        if (row.classList.contains("is-discarded")) type = "discarded";
-        else if (row.querySelector(".user-bubble")) type = "user";
-        else if (row.querySelector(".merge-context-card")) type = "merge";
-        const isSide = row.classList.contains("is-side-msg") && type !== "discarded";
-
-        const preBlocks = [];
-        const preElements = bubble.querySelectorAll("pre");
-        if (preElements.length > 0) {
-            preElements.forEach((pre) => {
-                const preRect = pre.getBoundingClientRect();
-                preBlocks.push({
-                    top: (preRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
-                    height: Math.max(5, preRect.height * MINIMAP_SCALE),
-                });
-            });
-        }
-
-        const tableBlocks = [];
-        const tableElements = bubble.querySelectorAll("table");
-        if (tableElements.length > 0) {
-            tableElements.forEach((table) => {
-                const containerRect = (table.closest(".table-wrapper") || table).getBoundingClientRect();
-                if (containerRect.height <= 0) return;
-
-                const rows = [];
-                table.querySelectorAll("tr").forEach((tr, trIndex) => {
-                    const trRect = tr.getBoundingClientRect();
-                    if (trRect.height <= 0) return;
-                    rows.push({
-                        top: (trRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
-                        height: trRect.height * MINIMAP_SCALE,
-                        cols: Math.max(1, Math.min(4, tr.children.length)),
-                        isHeader: tr.parentElement?.tagName === "THEAD" || trIndex === 0,
-                    });
-                });
-
-                tableBlocks.push({
-                    top: (containerRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
-                    height: Math.max(6, containerRect.height * MINIMAP_SCALE),
-                    rows,
-                });
-            });
-        }
-
-        const textRegions = [];
-        // Collect visible text bounding boxes outside <pre> and <table> blocks for all bubbles
-        const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, {
-            acceptNode(node) {
-                if (!node.nodeValue || !node.nodeValue.trim()) {
-                    return NodeFilter.FILTER_REJECT;
-                }
-                const parent = node.parentElement;
-                if (!parent || parent.closest("pre, table, .code-copy-btn, .katex-mathml, script, style")) {
-                    return NodeFilter.FILTER_REJECT;
-                }
-                return NodeFilter.FILTER_ACCEPT;
-            },
-        });
-
-        const rawRects = [];
-        const range = document.createRange();
-        let textNode;
-        while ((textNode = walker.nextNode())) {
-            range.selectNodeContents(textNode);
-            const r = range.getBoundingClientRect();
-            if (r.height > 0 && r.width > 0) {
-                rawRects.push({
-                    top: (r.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
-                    bottom: (r.bottom - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
-                    width: r.width * MINIMAP_SCALE,
-                });
-            }
-        }
-
-        // Merge overlapping or adjacent inline text rects into paragraph regions
-        rawRects.sort((a, b) => a.top - b.top);
-        rawRects.forEach((r) => {
-            const last = textRegions[textRegions.length - 1];
-            if (last && r.top <= last.bottom + 1.5) {
-                last.bottom = Math.max(last.bottom, r.bottom);
-                last.width = Math.min(canvasLogicalWidth - 16, (last.width || 0) + r.width);
-            } else {
-                textRegions.push({ top: r.top, bottom: r.bottom, width: r.width });
-            }
-        });
-
-        let summary = null;
-        const summaryBox = row.querySelector(".summary-box");
-        if (summaryBox && !summaryBox.classList.contains("hidden")) {
-            const sumRect = summaryBox.getBoundingClientRect();
-            if (sumRect.height > 0) {
-                summary = {
-                    top: (sumRect.top - chatBoxRect.top + chatScrollTop) * MINIMAP_SCALE,
-                    height: Math.max(6, sumRect.height * MINIMAP_SCALE),
-                };
-            }
-        }
-
-        items.push({ rowIndex, type, isSide, top, height, preBlocks, tableBlocks, textRegions, summary });
-    });
-
-    const isDark = document.documentElement.classList.contains("dark");
-    drawMinimap(ctx, canvasLogicalWidth, isDark, items);
-    syncMinimapSlider();
 }
 
 /**
@@ -3945,10 +3799,11 @@ function drawMinimap(ctx, canvasWidth, isDark, items) {
         }
     };
 
-    // Draw a soft light-green backdrop behind contiguous side-branch messages
+    // Draw a soft light-green backdrop behind contiguous side-branch messages (separated by branchGroup)
     ctx.fillStyle = isDark ? "rgba(74, 222, 128, 0.14)" : "rgba(134, 239, 172, 0.32)";
     let sideSpanTop = null;
     let sideSpanBottom = 0;
+    let activeBranchGroup = null;
 
     const flushSideSpan = () => {
         if (sideSpanTop !== null) {
@@ -3961,13 +3816,21 @@ function drawMinimap(ctx, canvasWidth, isDark, items) {
 
     items.forEach((item) => {
         if (item.isSide) {
+            const groupKey = item.branchGroup ?? "";
+            if (sideSpanTop !== null && groupKey !== activeBranchGroup) {
+                flushSideSpan();
+            }
             const itemBottom = item.summary
                 ? Math.max(item.top + item.height, item.summary.top + item.summary.height)
                 : item.top + item.height;
-            if (sideSpanTop === null) sideSpanTop = item.top;
+            if (sideSpanTop === null) {
+                sideSpanTop = item.top;
+                activeBranchGroup = groupKey;
+            }
             sideSpanBottom = Math.max(sideSpanBottom, itemBottom);
         } else {
             flushSideSpan();
+            activeBranchGroup = null;
         }
     });
     flushSideSpan();
@@ -4086,178 +3949,352 @@ function drawMinimap(ctx, canvasWidth, isDark, items) {
 }
 
 /**
- * Synchronize viewport lens slider and background canvas with normalized scroll progress
+ * Create an independent minimap controller bound to a scrollable message container
  */
-function syncMinimapSlider() {
-    if (!minimapSlider || !chatBox || !minimapViewport || !minimapCanvas) return;
+function createMinimapController({ container, viewport, canvas, slider, scrollEl }) {
+    if (!container || !viewport || !canvas || !scrollEl) return null;
 
-    const totalHeight = chatBox.scrollHeight;
-    const clientHeight = chatBox.clientHeight;
-    const viewportHeight = minimapViewport.clientHeight;
-    if (totalHeight <= 0 || viewportHeight <= 0) return;
+    let isDragging = false;
+    let justDragged = false;
+    let dragStartY = 0;
+    let scrollStartTop = 0;
+    let currentCanvasOffset = 0;
+    let rafId = null;
+    let throttleTimer = null;
+    let lastRenderTime = 0;
 
-    const sliderHeight = getMinimapSliderHeight(totalHeight, clientHeight, viewportHeight);
-    minimapSlider.style.top = "0px";
-    minimapSlider.style.height = `${sliderHeight}px`;
+    /**
+     * Synchronize viewport lens slider and background canvas with normalized scroll progress
+     */
+    function syncMinimapSlider() {
+        if (!slider) return;
 
-    const maxChatScroll = totalHeight - clientHeight;
-    if (maxChatScroll <= 0) {
-        currentCanvasOffset = 0;
-        minimapCanvas.style.transform = "translateY(0px)";
-        minimapSlider.style.transform = "translateY(0px)";
-        return;
-    }
+        const totalHeight = scrollEl.scrollHeight;
+        const clientHeight = scrollEl.clientHeight;
+        const viewportHeight = viewport.clientHeight;
+        if (totalHeight <= 0 || viewportHeight <= 0) return;
 
-    // Normalized scroll progress [0, 1]
-    const scrollProgress = Math.max(0, Math.min(1, chatBox.scrollTop / maxChatScroll));
-    const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
+        const sliderHeight = getMinimapSliderHeight(totalHeight, clientHeight, viewportHeight);
+        slider.style.top = "0px";
+        slider.style.height = `${sliderHeight}px`;
 
-    // Parallax canvas scrolling when total scaled height exceeds viewport
-    const canvasMaxScroll = Math.max(0, contentMinimapHeight - viewportHeight);
-    currentCanvasOffset = scrollProgress * canvasMaxScroll;
-    minimapCanvas.style.transform = `translateY(-${currentCanvasOffset}px)`;
-
-    // Slider glides 1:1 like a native scrollbar thumb within the visible track
-    const effectiveTrackHeight = Math.min(viewportHeight, contentMinimapHeight);
-    const sliderMaxTravel = Math.max(0, effectiveTrackHeight - sliderHeight);
-    const sliderTopInViewport = scrollProgress * sliderMaxTravel;
-
-    minimapSlider.style.transform = `translateY(${sliderTopInViewport}px)`;
-}
-
-// ---------------- Interaction: Click to jump & Drag to scroll ----------------
-
-// Click on minimap canvas to jump to that exact spot
-minimapViewport?.addEventListener("click", (e) => {
-    if (e.target === minimapSlider || justDraggedMinimap) return;
-
-    const viewportRect = minimapViewport.getBoundingClientRect();
-    const clickYInViewport = e.clientY - viewportRect.top;
-    const clickYOnCanvas = clickYInViewport + currentCanvasOffset;
-    const targetScrollTop = clickYOnCanvas / MINIMAP_SCALE - chatBox.clientHeight / 2;
-
-    chatBox.scrollTo({
-        top: Math.max(0, targetScrollTop),
-        behavior: "smooth",
-    });
-});
-
-// Dragging lens slider (1:1 locked scrollbar behavior with parallax canvas)
-minimapSlider?.addEventListener("mousedown", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    isDraggingMinimap = true;
-    justDraggedMinimap = false;
-    minimapDragStartY = e.clientY;
-    minimapScrollStartTop = chatBox.scrollTop;
-    document.body.style.userSelect = "none";
-});
-
-window.addEventListener("mousemove", (e) => {
-    if (!isDraggingMinimap || !chatBox || !minimapViewport) return;
-
-    const totalHeight = chatBox.scrollHeight;
-    const clientHeight = chatBox.clientHeight;
-    const viewportHeight = minimapViewport.clientHeight;
-    const maxChatScroll = totalHeight - clientHeight;
-    if (maxChatScroll <= 0 || viewportHeight <= 0) return;
-
-    const deltaY = e.clientY - minimapDragStartY;
-    if (Math.abs(deltaY) > 2) {
-        justDraggedMinimap = true;
-    }
-
-    const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
-    const sliderHeight = getMinimapSliderHeight(totalHeight, clientHeight, viewportHeight);
-    const effectiveTrackHeight = Math.min(viewportHeight, contentMinimapHeight);
-    const sliderMaxTravel = Math.max(1, effectiveTrackHeight - sliderHeight);
-
-    // Map viewport drag distance directly to chat scroll progress
-    const deltaScroll = (deltaY / sliderMaxTravel) * maxChatScroll;
-    chatBox.scrollTop = Math.max(0, Math.min(maxChatScroll, minimapScrollStartTop + deltaScroll));
-    syncMinimapSlider();
-});
-
-window.addEventListener("mouseup", () => {
-    if (isDraggingMinimap) {
-        isDraggingMinimap = false;
-        document.body.style.userSelect = "";
-        setTimeout(() => {
-            justDraggedMinimap = false;
-        }, 0);
-    }
-});
-
-// Sync slider position on scroll and schedule throttled minimap re-renders on layout/DOM changes
-let minimapRafId = null;
-let minimapThrottleTimer = null;
-let lastMinimapRenderTime = 0;
-const MINIMAP_THROTTLE_MS = 120;
-
-function scheduleMinimapRender() {
-    const now = performance.now();
-    const remaining = MINIMAP_THROTTLE_MS - (now - lastMinimapRenderTime);
-
-    const queueRaf = () => {
-        if (minimapRafId !== null) return;
-        minimapRafId = requestAnimationFrame(() => {
-            minimapRafId = null;
-            lastMinimapRenderTime = performance.now();
-            renderMinimap();
-        });
-    };
-
-    if (remaining <= 0) {
-        if (minimapThrottleTimer !== null) {
-            clearTimeout(minimapThrottleTimer);
-            minimapThrottleTimer = null;
+        const maxChatScroll = totalHeight - clientHeight;
+        if (maxChatScroll <= 0) {
+            currentCanvasOffset = 0;
+            canvas.style.transform = "translateY(0px)";
+            slider.style.transform = "translateY(0px)";
+            return;
         }
-        queueRaf();
-    } else if (minimapThrottleTimer === null) {
-        minimapThrottleTimer = setTimeout(() => {
-            minimapThrottleTimer = null;
-            queueRaf();
-        }, remaining);
+
+        // Normalized scroll progress [0, 1]
+        const scrollProgress = Math.max(0, Math.min(1, scrollEl.scrollTop / maxChatScroll));
+        const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
+
+        // Parallax canvas scrolling when total scaled height exceeds viewport
+        const canvasMaxScroll = Math.max(0, contentMinimapHeight - viewportHeight);
+        currentCanvasOffset = scrollProgress * canvasMaxScroll;
+        canvas.style.transform = `translateY(-${currentCanvasOffset}px)`;
+
+        // Slider glides 1:1 like a native scrollbar thumb within the visible track
+        const effectiveTrackHeight = Math.min(viewportHeight, contentMinimapHeight);
+        const sliderMaxTravel = Math.max(0, effectiveTrackHeight - sliderHeight);
+        const sliderTopInViewport = scrollProgress * sliderMaxTravel;
+
+        slider.style.transform = `translateY(${sliderTopInViewport}px)`;
     }
-}
 
-chatBox?.addEventListener("scroll", syncMinimapSlider, { passive: true });
-chatBox?.addEventListener(
-    "load",
-    (e) => {
-        if (e.target.tagName === "IMG") scheduleMinimapRender();
-    },
-    true
-);
-window.addEventListener("resize", scheduleMinimapRender);
-document.fonts?.ready?.then(() => scheduleMinimapRender());
+    /**
+     * Prepare & Measure: Initialize high-DPI canvas, collect DOM layout metrics, and sync slider
+     */
+    function renderMinimap() {
+        if (window.getComputedStyle(container).display === "none") return;
 
-// Automatically re-render minimap on any message insertion, edit, stream update, summary toggle, or reset
-if (chatBox) {
+        const viewportRect = viewport.getBoundingClientRect();
+        if (viewportRect.height <= 0 || viewportRect.width <= 0) return;
+
+        const totalHeight = scrollEl.scrollHeight;
+        container.style.opacity = "1";
+        container.style.pointerEvents = "auto";
+
+        // Compute logical canvas dimensions and adapt for high-DPI displays
+        const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
+        const canvasLogicalHeight = Math.max(viewportRect.height, contentMinimapHeight);
+        const canvasLogicalWidth = viewportRect.width;
+        const dpr = window.devicePixelRatio || 1;
+
+        canvas.width = Math.round(canvasLogicalWidth * dpr);
+        canvas.height = Math.round(canvasLogicalHeight * dpr);
+        canvas.style.width = `${canvasLogicalWidth}px`;
+        canvas.style.height = `${canvasLogicalHeight}px`;
+        canvas.style.willChange = "transform";
+
+        if (slider) {
+            slider.style.top = "0px";
+            slider.style.zIndex = "10";
+            slider.style.willChange = "transform";
+        }
+
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, canvasLogicalWidth, canvasLogicalHeight);
+
+        // Scan DOM to extract pure geometry and semantic type for each message row
+        const scrollRect = scrollEl.getBoundingClientRect();
+        const scrollTop = scrollEl.scrollTop;
+        const items = [];
+
+        scrollEl.querySelectorAll(".message-row").forEach((row, rowIndex) => {
+            const bubble = row.querySelector(".user-bubble, .ai-bubble");
+            if (!bubble) return;
+
+            const bubbleRect = bubble.getBoundingClientRect();
+            if (bubbleRect.height <= 0) return;
+
+            const top = (bubbleRect.top - scrollRect.top + scrollTop) * MINIMAP_SCALE;
+            const height = Math.max(7, bubbleRect.height * MINIMAP_SCALE);
+
+            let type = "ai";
+            if (row.classList.contains("is-discarded")) type = "discarded";
+            else if (row.querySelector(".user-bubble")) type = "user";
+            else if (row.querySelector(".merge-context-card")) type = "merge";
+            const isSide = row.classList.contains("is-side-msg") && type !== "discarded";
+            const branchGroup = row.dataset.branchGroup || "";
+
+            const preBlocks = [];
+            bubble.querySelectorAll("pre").forEach((pre) => {
+                const preRect = pre.getBoundingClientRect();
+                preBlocks.push({
+                    top: (preRect.top - scrollRect.top + scrollTop) * MINIMAP_SCALE,
+                    height: Math.max(5, preRect.height * MINIMAP_SCALE),
+                });
+            });
+
+            const tableBlocks = [];
+            bubble.querySelectorAll("table").forEach((table) => {
+                const containerRect = (table.closest(".table-wrapper") || table).getBoundingClientRect();
+                if (containerRect.height <= 0) return;
+
+                const rows = [];
+                table.querySelectorAll("tr").forEach((tr, trIndex) => {
+                    const trRect = tr.getBoundingClientRect();
+                    if (trRect.height <= 0) return;
+                    rows.push({
+                        top: (trRect.top - scrollRect.top + scrollTop) * MINIMAP_SCALE,
+                        height: trRect.height * MINIMAP_SCALE,
+                        cols: Math.max(1, Math.min(4, tr.children.length)),
+                        isHeader: tr.parentElement?.tagName === "THEAD" || trIndex === 0,
+                    });
+                });
+
+                tableBlocks.push({
+                    top: (containerRect.top - scrollRect.top + scrollTop) * MINIMAP_SCALE,
+                    height: Math.max(6, containerRect.height * MINIMAP_SCALE),
+                    rows,
+                });
+            });
+
+            const textRegions = [];
+            const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, {
+                acceptNode(node) {
+                    if (!node.nodeValue || !node.nodeValue.trim()) {
+                        return NodeFilter.FILTER_REJECT;
+                    }
+                    const parent = node.parentElement;
+                    if (!parent || parent.closest("pre, table, .code-copy-btn, .katex-mathml, script, style")) {
+                        return NodeFilter.FILTER_REJECT;
+                    }
+                    return NodeFilter.FILTER_ACCEPT;
+                },
+            });
+
+            const rawRects = [];
+            const range = document.createRange();
+            let textNode;
+            while ((textNode = walker.nextNode())) {
+                range.selectNodeContents(textNode);
+                const r = range.getBoundingClientRect();
+                if (r.height > 0 && r.width > 0) {
+                    rawRects.push({
+                        top: (r.top - scrollRect.top + scrollTop) * MINIMAP_SCALE,
+                        bottom: (r.bottom - scrollRect.top + scrollTop) * MINIMAP_SCALE,
+                        width: r.width * MINIMAP_SCALE,
+                    });
+                }
+            }
+
+            // Merge overlapping or adjacent inline text rects into paragraph regions
+            rawRects.sort((a, b) => a.top - b.top);
+            rawRects.forEach((r) => {
+                const last = textRegions[textRegions.length - 1];
+                if (last && r.top <= last.bottom + 1.5) {
+                    last.bottom = Math.max(last.bottom, r.bottom);
+                    last.width = Math.min(canvasLogicalWidth - 16, (last.width || 0) + r.width);
+                } else {
+                    textRegions.push({ top: r.top, bottom: r.bottom, width: r.width });
+                }
+            });
+
+            let summary = null;
+            const summaryBox = row.querySelector(".summary-box");
+            if (summaryBox && !summaryBox.classList.contains("hidden")) {
+                const sumRect = summaryBox.getBoundingClientRect();
+                if (sumRect.height > 0) {
+                    summary = {
+                        top: (sumRect.top - scrollRect.top + scrollTop) * MINIMAP_SCALE,
+                        height: Math.max(6, sumRect.height * MINIMAP_SCALE),
+                    };
+                }
+            }
+
+            items.push({ rowIndex, type, isSide, branchGroup, top, height, preBlocks, tableBlocks, textRegions, summary });
+        });
+
+        const isDark = document.documentElement.classList.contains("dark");
+        drawMinimap(ctx, canvasLogicalWidth, isDark, items);
+        syncMinimapSlider();
+    }
+
+    function scheduleMinimapRender() {
+        const now = performance.now();
+        const remaining = MINIMAP_THROTTLE_MS - (now - lastRenderTime);
+
+        const queueRaf = () => {
+            if (rafId !== null) return;
+            rafId = requestAnimationFrame(() => {
+                rafId = null;
+                lastRenderTime = performance.now();
+                renderMinimap();
+            });
+        };
+
+        if (remaining <= 0) {
+            if (throttleTimer !== null) {
+                clearTimeout(throttleTimer);
+                throttleTimer = null;
+            }
+            queueRaf();
+        } else if (throttleTimer === null) {
+            throttleTimer = setTimeout(() => {
+                throttleTimer = null;
+                queueRaf();
+            }, remaining);
+        }
+    }
+
+    // Click on minimap canvas to jump to that exact spot
+    viewport.addEventListener("click", (e) => {
+        if (e.target === slider || justDragged) return;
+
+        const viewportRect = viewport.getBoundingClientRect();
+        const clickYInViewport = e.clientY - viewportRect.top;
+        const clickYOnCanvas = clickYInViewport + currentCanvasOffset;
+        const targetScrollTop = clickYOnCanvas / MINIMAP_SCALE - scrollEl.clientHeight / 2;
+
+        scrollEl.scrollTo({
+            top: Math.max(0, targetScrollTop),
+            behavior: "smooth",
+        });
+    });
+
+    // Dragging lens slider (1:1 locked scrollbar behavior with parallax canvas)
+    slider?.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        isDragging = true;
+        justDragged = false;
+        dragStartY = e.clientY;
+        scrollStartTop = scrollEl.scrollTop;
+        document.body.style.userSelect = "none";
+    });
+
+    window.addEventListener("mousemove", (e) => {
+        if (!isDragging) return;
+
+        const totalHeight = scrollEl.scrollHeight;
+        const clientHeight = scrollEl.clientHeight;
+        const viewportHeight = viewport.clientHeight;
+        const maxChatScroll = totalHeight - clientHeight;
+        if (maxChatScroll <= 0 || viewportHeight <= 0) return;
+
+        const deltaY = e.clientY - dragStartY;
+        if (Math.abs(deltaY) > 2) {
+            justDragged = true;
+        }
+
+        const contentMinimapHeight = totalHeight * MINIMAP_SCALE;
+        const sliderHeight = getMinimapSliderHeight(totalHeight, clientHeight, viewportHeight);
+        const effectiveTrackHeight = Math.min(viewportHeight, contentMinimapHeight);
+        const sliderMaxTravel = Math.max(1, effectiveTrackHeight - sliderHeight);
+
+        // Map viewport drag distance directly to scroll progress
+        const deltaScroll = (deltaY / sliderMaxTravel) * maxChatScroll;
+        scrollEl.scrollTop = Math.max(0, Math.min(maxChatScroll, scrollStartTop + deltaScroll));
+        syncMinimapSlider();
+    });
+
+    window.addEventListener("mouseup", () => {
+        if (isDragging) {
+            isDragging = false;
+            document.body.style.userSelect = "";
+            setTimeout(() => {
+                justDragged = false;
+            }, 0);
+        }
+    });
+
+    scrollEl.addEventListener("scroll", syncMinimapSlider, { passive: true });
+    scrollEl.addEventListener(
+        "load",
+        (e) => {
+            if (e.target.tagName === "IMG") scheduleMinimapRender();
+        },
+        true
+    );
+    window.addEventListener("resize", scheduleMinimapRender);
+    document.fonts?.ready?.then(() => scheduleMinimapRender());
+
+    // Re-render minimap on message insertion, edit, stream update, summary toggle, or reset
     new MutationObserver(() => {
         scheduleMinimapRender();
-    }).observe(chatBox, {
+    }).observe(scrollEl, {
         childList: true,
         subtree: true,
         characterData: true,
         attributes: true,
         attributeFilter: ["class", "style"],
     });
-}
 
-// Re-render minimap when chat viewport or minimap container size changes (e.g. textarea auto-resize, image preview)
-if (typeof ResizeObserver !== "undefined") {
-    const minimapResizeObserver = new ResizeObserver(() => {
+    // Re-render minimap when container or viewport size changes
+    if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => scheduleMinimapRender());
+        ro.observe(scrollEl);
+        ro.observe(viewport);
+    }
+
+    // Re-render minimap colors when dark/light mode or wallpaper class changes
+    new MutationObserver(() => {
         scheduleMinimapRender();
+    }).observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class"],
     });
-    if (chatBox) minimapResizeObserver.observe(chatBox);
-    if (minimapViewport) minimapResizeObserver.observe(minimapViewport);
+
+    return { renderMinimap, scheduleMinimapRender, syncMinimapSlider };
 }
 
-// Re-render minimap colors automatically when dark/light mode or wallpaper class changes
-new MutationObserver(() => {
-    scheduleMinimapRender();
-}).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class"],
+// Initialize main chat minimap
+createMinimapController({
+    container: document.getElementById("chat-minimap"),
+    viewport: document.getElementById("minimap-viewport"),
+    canvas: document.getElementById("minimap-canvas"),
+    slider: document.getElementById("minimap-slider"),
+    scrollEl: chatBox,
+});
+
+const archiveMinimap = createMinimapController({
+    container: document.getElementById("archive-minimap"),
+    viewport: document.getElementById("archive-minimap-viewport"),
+    canvas: document.getElementById("archive-minimap-canvas"),
+    slider: document.getElementById("archive-minimap-slider"),
+    scrollEl: document.getElementById("archive-content"),
 });
