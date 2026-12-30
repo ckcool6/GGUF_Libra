@@ -80,9 +80,10 @@ func (chain *chatChain) GenerateAbstract(customUrl, customKey string) (string, e
 	startTime := time.Now()
 	// Construct prompt specifically for summarization
 	var promptMessages []LlamaMessage
+	// Opening system prompt
 	promptMessages = append(promptMessages, LlamaMessage{
 		Role:    "system",
-		Content: "Briefly recap the conversation in a natural. Summarize the key points of the dialogue within 60-100 words. You must generate the summary in the same primary language used in the conversation history.",
+		Content: "Recap the conversation in plain, natural everyday words, as if noting what happened. Match the length to the actual content: one short sentence if little happened, and never exceed 80 words. Avoid formal or academic phrasing. You must write the summary in the same primary language used in the conversation history.",
 	})
 
 	for _, m := range chain.DialogContent.ChatHistory {
@@ -106,9 +107,10 @@ func (chain *chatChain) GenerateAbstract(customUrl, customKey string) (string, e
 		})
 	}
 
+	// Trailing user prompt
 	promptMessages = append(promptMessages, LlamaMessage{
 		Role:    "user",
-		Content: "Please generate a brief context summary for the conversation above,Summarize the key points of the dialogue within 60-100 words,You must generate the summary in the same primary language used in the conversation history.",
+		Content: "Briefly note what happened above in plain, natural words (max 80 words; one short sentence if little happened). Avoid formal phrasing. You must write the summary in the same primary language used in the conversation history.",
 	})
 
 	payload := map[string]interface{}{
