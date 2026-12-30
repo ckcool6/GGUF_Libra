@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/philippgille/chromem-go"
 	sitter "github.com/smacker/go-tree-sitter"
@@ -133,121 +135,654 @@ func getLanguageByExtension(ext string) *sitter.Language {
 	}
 }
 
-// Parse code using Tree-sitter AST and extract structured snippets.
+const (
+	// 900 tokens safely fits most 512+ context embedding models.
+	// Increase to 800-1000 for long-context models (e.g., bge-m3, nomic-embed).
+	maxChunkTokens = 900
+	overlapTokens  = 100
+)
+
+// countTextTokens estimates token count using global tokenizer tkm,
+// falling back to UTF-8 rune count if tkm is unavailable.
+func countTextTokens(s string) int {
+	if s == "" {
+		return 0
+	}
+	if tkm != nil {
+		return len(tkm.Encode(s, nil, nil))
+	}
+	return utf8.RuneCountInString(s)
+}
+
+// getCommentPrefix returns the single-line comment prefix for breadcrumb headers.
+func getCommentPrefix(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".py", ".pyw":
+		return "# "
+	default:
+		return "// "
+	}
+}
+
+type codeUnit struct {
+	scope string
+	text  string
+}
+
+// splitCodeWithTreeSitter parses source code into an AST and splits it semantically,
+// falling back to recursive plain-text splitting for unsupported languages.
 func splitCodeWithTreeSitter(content []byte, fileName string) []string {
-	ext := filepath.Ext(fileName)
+	// Normalize CRLF to LF so AST byte offsets and line splits stay consistent
+	normContent := bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
+	ext := strings.ToLower(filepath.Ext(fileName))
 	lang := getLanguageByExtension(ext)
 
-	// If the language is unsupported, fall back to plain text chunking.
 	if lang == nil {
-		return splitLinesWithOverlap(string(content), 1200, 200)
+		return splitPlainTextWithHeader(string(normContent), "[File: "+fileName+"]", maxChunkTokens, overlapTokens)
 	}
 
 	parser := sitter.NewParser()
 	parser.SetLanguage(lang)
 
-	tree, err := parser.ParseCtx(context.Background(), nil, content)
+	tree, err := parser.ParseCtx(context.Background(), nil, normContent)
 	if err != nil || tree == nil {
-		return splitLinesWithOverlap(string(content), 1200, 200)
-
+		return splitPlainTextWithHeader(string(normContent), "[File: "+fileName+"]", maxChunkTokens, overlapTokens)
 	}
 
-	var chunks []string
 	root := tree.RootNode()
+	baseScope := "File: " + fileName
+	commentPrefix := getCommentPrefix(ext)
 
-	for i := 0; i < int(root.ChildCount()); i++ {
-		child := root.Child(i)
-		nodeType := child.Type()
+	units := collectASTUnits(root, normContent, baseScope, "")
+	if len(units) == 0 {
+		return splitPlainTextWithHeader(string(normContent), commentPrefix+"["+baseScope+"]", maxChunkTokens, overlapTokens)
+	}
 
-		// Match core AST nodes (functions, classes, structs, etc.) based on the file type.
-		isTargetNode := false
-		switch ext {
-		case ".go":
-			isTargetNode = nodeType == "function_declaration" ||
-				nodeType == "method_declaration" ||
-				nodeType == "type_declaration"
+	return packCodeUnits(units, commentPrefix, maxChunkTokens, overlapTokens)
+}
 
-		case ".py", ".pyw":
-			isTargetNode = nodeType == "function_definition" ||
-				nodeType == "class_definition"
+// extractNodeSignature extracts the first line of an AST node as a concise scope label.
+func extractNodeSignature(node *sitter.Node, content []byte) string {
+	raw := strings.TrimSpace(string(content[node.StartByte():node.EndByte()]))
+	if raw == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(raw, '\n'); idx != -1 {
+		raw = raw[:idx]
+	}
+	raw = strings.TrimSpace(strings.TrimRight(raw, "{:"))
+	return truncateRunes(raw, 100)
+}
 
-		case ".js", ".jsx", ".mjs", ".cjs":
-			isTargetNode = nodeType == "function_declaration" ||
-				nodeType == "class_declaration" ||
-				nodeType == "lexical_declaration" || // const / let declare
-				nodeType == "export_statement"
+// findDirectBodyChild locates the primary block/body child of a function, class, namespace, or linkage node.
+func findDirectBodyChild(node *sitter.Node) *sitter.Node {
+	switch node.Type() {
+	case "function_declaration", "function_definition", "method_declaration", "method_definition",
+		"class_declaration", "class_definition", "class_specifier", "struct_specifier",
+		"namespace_definition", "linkage_specification",
+		"arrow_function", "function_expression", "func_literal":
+		for i := 0; i < int(node.ChildCount()); i++ {
+			c := node.Child(i)
+			switch c.Type() {
+			case "statement_block", "class_body", "block", "compound_statement",
+				"declaration_list", "field_declaration_list":
+				return c
+			}
+		}
+	}
+	return nil
+}
 
-		case ".cpp", ".cxx", ".cc", ".c", ".h", ".hpp":
-			isTargetNode = nodeType == "function_definition" ||
-				nodeType == "class_specifier" ||
-				nodeType == "struct_specifier" ||
-				nodeType == "namespace_definition"
+// isDrillableASTNode checks whether an oversized node can be further decomposed into child AST nodes.
+func isDrillableASTNode(node *sitter.Node) bool {
+	if node == nil || node.ChildCount() == 0 {
+		return false
+	}
+	switch node.Type() {
+	case "comment", "string", "template_string", "interpreted_string_literal", "raw_string_literal":
+		return false
+	}
+	if findDirectBodyChild(node) != nil {
+		return true
+	}
+	return node.NamedChildCount() >= 2 || isContainerBlockType(node.Type())
+}
+
+func isContainerBlockType(nodeType string) bool {
+	switch nodeType {
+	// Root & block containers (all languages)
+	case "program", "module", "translation_unit", "source_file",
+		"statement_block", "class_body", "block", "compound_statement",
+		"declaration_list", "field_declaration_list", "switch_body",
+		"else_clause", "finally_clause",
+		// JS / TS / Go containers
+		"export_statement", "expression_statement",
+		"parenthesized_expression", "call_expression", "arguments",
+		"lexical_declaration", "variable_declaration", "variable_declarator",
+		"type_declaration", "struct_type", "interface_type",
+		// Python containers
+		"decorated_definition", "elif_clause", "except_clause",
+		"with_statement", "match_statement", "case_clause",
+		// C / C++ containers (templates, extern "C", header guards / #ifdef)
+		"template_declaration", "linkage_specification",
+		"preproc_ifdef", "preproc_if", "preproc_else", "preproc_elif", "preproc_elifdef":
+		return true
+	default:
+		return false
+	}
+}
+
+func shouldExtendScope(parentType, childType string) bool {
+	if parentType == "variable_declarator" && (childType == "arrow_function" || childType == "function_expression") {
+		// Parent declaration already captured the variable name and signature
+		return false
+	}
+	switch childType {
+	case "function_declaration", "function_definition", "method_declaration", "method_definition",
+		"class_declaration", "class_definition", "class_specifier", "struct_specifier",
+		"namespace_definition", "linkage_specification", "template_declaration",
+		"preproc_ifdef", "preproc_if",
+		"type_declaration", "lexical_declaration", "variable_declaration",
+		"arrow_function", "function_expression", "func_literal":
+		return true
+	default:
+		return false
+	}
+}
+
+func joinScope(parentScope, addition string) string {
+	if addition == "" {
+		return parentScope
+	}
+	if strings.Contains(parentScope, " | ") {
+		return truncateRunes(parentScope+" > "+addition, 160)
+	}
+	return truncateRunes(parentScope+" | "+addition, 160)
+}
+
+// collectASTUnits recursively walks the AST, keeping small nodes intact,
+// drilling into oversized containers/functions, and attaching leading comments.
+func collectASTUnits(node *sitter.Node, content []byte, scope string, inheritedComment string) []codeUnit {
+	var units []codeUnit
+	commentBuf := inheritedComment
+	parentType := node.Type()
+
+	for i := 0; i < int(node.ChildCount()); i++ {
+		child := node.Child(i)
+		cType := child.Type()
+
+		// Attach consecutive comments, Python decorators, and C++ template params to the following node
+		if cType == "comment" || cType == "decorator" || cType == "template_parameter_list" {
+			rawPrefix := strings.TrimSpace(string(content[child.StartByte():child.EndByte()]))
+			if rawPrefix != "" {
+				if cType == "template_parameter_list" {
+					rawPrefix = "template " + rawPrefix
+				}
+				if commentBuf != "" {
+					commentBuf += "\n" + rawPrefix
+				} else {
+					commentBuf = rawPrefix
+				}
+			}
+			continue
 		}
 
-		if isTargetNode {
-			chunkText := string(content[child.StartByte():child.EndByte()])
-			chunkText = strings.TrimSpace(chunkText)
-			if chunkText == "" {
+		// Skip anonymous syntax tokens (keywords, semicolons, braces)
+		if !child.IsNamed() {
+			continue
+		}
+
+		// Skip redundant identifier token when drilling inside a variable_declarator
+		if parentType == "variable_declarator" && cType == "identifier" {
+			continue
+		}
+
+		raw := strings.TrimSpace(string(content[child.StartByte():child.EndByte()]))
+		if raw == "" {
+			continue
+		}
+
+		combined := raw
+		if commentBuf != "" {
+			combined = commentBuf + "\n" + raw
+		}
+
+		// Case 1: Fits within token budget -> keep intact
+		if countTextTokens(combined) <= maxChunkTokens {
+			units = append(units, codeUnit{scope: scope, text: combined})
+			commentBuf = ""
+			continue
+		}
+
+		// Case 2: Exceeds budget -> drill into child AST nodes or body block
+		if isDrillableASTNode(child) {
+			nextScope := scope
+			if shouldExtendScope(parentType, cType) {
+				sig := extractNodeSignature(child, content)
+				nextScope = joinScope(scope, sig)
+			}
+
+			targetNode := child
+			if body := findDirectBodyChild(child); body != nil {
+				targetNode = body
+			}
+
+			subUnits := collectASTUnits(targetNode, content, nextScope, commentBuf)
+			commentBuf = ""
+			if len(subUnits) > 0 {
+				units = append(units, subUnits...)
+				continue
+			}
+		}
+
+		// Case 3: Leaf node still exceeds budget -> pass to packer for recursive text splitting
+		units = append(units, codeUnit{scope: scope, text: combined})
+		commentBuf = ""
+	}
+
+	// Preserve any trailing comment at the end of the block
+	if commentBuf != "" {
+		units = append(units, codeUnit{scope: scope, text: commentBuf})
+	}
+	return units
+}
+
+// packCodeUnits merges adjacent small units under the same scope and splits oversized leaves with breadcrumb headers.
+func packCodeUnits(units []codeUnit, commentPrefix string, maxTokens, overlap int) []string {
+	var chunks []string
+	var buf []string
+	currentScope := ""
+
+	flush := func() {
+		if len(buf) == 0 {
+			return
+		}
+		header := commentPrefix + "[" + currentScope + "]"
+		body := strings.Join(buf, "\n\n")
+		chunks = append(chunks, header+"\n"+body)
+		buf = nil
+	}
+
+	for _, u := range units {
+		header := commentPrefix + "[" + u.scope + "]"
+		headerToks := countTextTokens(header + "\n")
+		effectiveMax := maxTokens - headerToks - 8
+		if effectiveMax < 100 {
+			effectiveMax = 100
+		}
+
+		// If the single unit + header fits within maxTokens, keep it intact without Part splitting
+		if countTextTokens(header+"\n"+u.text) <= maxTokens {
+			// Flush when scope changes so unrelated functions/classes stay cleanly separated
+			if len(buf) > 0 && u.scope != currentScope {
+				flush()
+			}
+
+			if len(buf) == 0 {
+				currentScope = u.scope
+				buf = append(buf, u.text)
 				continue
 			}
 
-			const maxLen = 1200
-			const overlap = 200
-
-			if len(chunkText) > maxLen {
-				subChunks := splitLinesWithOverlap(chunkText, maxLen, overlap)
-				chunks = append(chunks, subChunks...)
-			} else {
-				chunks = append(chunks, chunkText)
+			candidate := strings.Join(append(append([]string{}, buf...), u.text), "\n\n")
+			if countTextTokens(header+"\n"+candidate) > maxTokens {
+				flush()
+				currentScope = u.scope
 			}
+			buf = append(buf, u.text)
+			continue
 		}
+
+		// Oversized single unit: flush buffer first, then split with Part breadcrumbs
+		flush()
+		subParts := splitTextRecursively(u.text, effectiveMax, overlap)
+		for idx, part := range subParts {
+			partHeader := header
+			if len(subParts) > 1 {
+				partHeader = fmt.Sprintf("%s[%s | Part %d/%d]", commentPrefix, u.scope, idx+1, len(subParts))
+			}
+			chunks = append(chunks, partHeader+"\n"+part)
+		}
+		currentScope = u.scope
 	}
 
-	// Fall back automatically if no eligible syntax nodes are matched.
-	if len(chunks) == 0 {
-		return splitLinesWithOverlap(string(content), 1200, 200)
-	}
+	flush()
 	return chunks
 }
 
-func splitLinesWithOverlap(text string, maxChunk, overlap int) []string {
-	lines := strings.Split(text, "\n")
+// splitPlainTextWithHeader splits plain text recursively and prepends a context header to each chunk.
+func splitPlainTextWithHeader(text, header string, maxTokens, overlap int) []string {
+	headerToks := countTextTokens(header + "\n")
+	effectiveMax := maxTokens - headerToks
+	if effectiveMax < 100 {
+		effectiveMax = 100
+	}
+
+	parts := splitTextRecursively(text, effectiveMax, overlap)
+	for i := range parts {
+		if header != "" {
+			parts[i] = header + "\n" + parts[i]
+		}
+	}
+	return parts
+}
+
+// splitTextRecursively splits text within maxTokens using hierarchical separators.
+func splitTextRecursively(text string, maxTokens, overlap int) []string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	if maxTokens < 50 {
+		maxTokens = 50
+	}
+	if countTextTokens(text) <= maxTokens {
+		return []string{text}
+	}
+
+	return splitByHierarchy(text, 0, maxTokens, overlap)
+}
+
+// isLikelyHeading reports whether a short standalone paragraph/line looks like a section heading
+// that should stay attached to the following chunk rather than trailing at the end of the previous one.
+func isLikelyHeading(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.Contains(s, "\n") {
+		return false
+	}
+
+	runeLen := utf8.RuneCountInString(s)
+	if runeLen > 45 {
+		return false
+	}
+
+	// Markdown heading (e.g., "# Title", "## 1.2 Setup")
+	if strings.HasPrefix(s, "#") {
+		return true
+	}
+
+	// Ignore normal prose ending with sentence/clause punctuation
+	runes := []rune(s)
+	last := runes[len(runes)-1]
+	switch last {
+	case '。', '！', '？', '；', '，', ',', '.', '!', '?', ';', '、':
+		return false
+	}
+
+	// Ignore multi-sentence lines
+	if strings.ContainsAny(s, "。！？；") {
+		return false
+	}
+
+	// Explicit lead-in line ending with a colon
+	if last == ':' || last == '：' {
+		return true
+	}
+
+	// Common English document/contract heading prefixes
+	lower := strings.ToLower(s)
+	for _, p := range []string{"article ", "section ", "chapter ", "part ", "appendix "} {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+
+	// Chinese structured headings
+	if strings.HasPrefix(s, "第") {
+		unitIdx := strings.IndexAny(s, "条章节款篇部")
+		if unitIdx > 3 && unitIdx <= 18 {
+			return true
+		}
+	}
+
+	// Parenthesized item headings
+	if strings.HasPrefix(s, "（") || strings.HasPrefix(s, "(") {
+		closeIdx := strings.IndexAny(s, "）)")
+		if closeIdx > 0 && closeIdx <= 12 && !strings.ContainsAny(s, "，,") {
+			return true
+		}
+	}
+
+	// Chinese enumeration headings
+	if strings.Contains(s, "、") && runeLen <= 25 {
+		idx := strings.IndexRune(s, '、')
+		if idx > 0 && idx <= 12 {
+			return true
+		}
+	}
+
+	// Short standalone title line with no punctuation
+	return runeLen <= 20
+}
+
+// splitByHierarchy attempts splitting at progressively finer boundaries:
+// paragraphs -> newlines -> sentences -> spaces -> UTF-8 runes.
+func splitByHierarchy(text string, level int, maxTokens, overlap int) []string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	if countTextTokens(text) <= maxTokens {
+		return []string{text}
+	}
+
+	var units []string
+	var sep string
+
+	switch level {
+	case 0:
+		// Level 0: split by blank lines (paragraphs)
+		units = strings.Split(text, "\n\n")
+		sep = "\n\n"
+	case 1:
+		// Level 1: split by single newlines
+		units = strings.Split(text, "\n")
+		sep = "\n"
+	case 2:
+		// Level 2: split by sentence endings while preserving punctuation
+		units = splitSentences(text)
+		sep = ""
+	case 3:
+		// Level 3: split by spaces for long unpunctuated text
+		units = strings.Split(text, " ")
+		sep = " "
+	default:
+		// Level 4: fallback to rune-safe token budgeting
+		return splitRunesByTokenBudget(text, maxTokens, overlap)
+	}
+
+	// Fall through to the next finer level if current separator cannot split the text
+	if len(units) <= 1 {
+		return splitByHierarchy(text, level+1, maxTokens, overlap)
+	}
+
 	var chunks []string
-	var currentLines []string
-	currentLen := 0
+	var current []string
 
-	for _, line := range lines {
-		lineLen := len(line) + 1
+	flush := func() {
+		if len(current) == 0 {
+			return
+		}
+		joined := strings.TrimSpace(strings.Join(current, sep))
+		if joined != "" {
+			chunks = append(chunks, joined)
+		}
+	}
 
-		if currentLen+lineLen > maxChunk && len(currentLines) > 0 {
-			chunkStr := strings.TrimSpace(strings.Join(currentLines, "\n"))
-			if chunkStr != "" {
-				chunks = append(chunks, chunkStr)
+	// Detach a trailing heading so it stays glued to the following body chunk
+	peelTrailingHeading := func() string {
+		if (level != 0 && level != 1) || len(current) <= 1 {
+			return ""
+		}
+		last := strings.TrimSpace(current[len(current)-1])
+		if isLikelyHeading(last) {
+			current = current[:len(current)-1]
+			return last
+		}
+		return ""
+	}
+
+	computeOverlap := func() []string {
+		if overlap <= 0 || len(current) == 0 {
+			return nil
+		}
+		var ov []string
+		for i := len(current) - 1; i >= 0; i-- {
+			cand := append([]string{current[i]}, ov...)
+			toks := countTextTokens(strings.Join(cand, sep))
+			if toks > maxTokens/2 {
+				break
 			}
+			ov = cand
+			if toks >= overlap {
+				break
+			}
+		}
+		return ov
+	}
 
-			var overlapLines []string
-			accumulated := 0
-			for i := len(currentLines) - 1; i >= 0; i-- {
-				accumulated += len(currentLines[i]) + 1
-				overlapLines = append([]string{currentLines[i]}, overlapLines...)
-				if accumulated >= overlap {
+	for _, u := range units {
+		if strings.TrimSpace(u) == "" {
+			continue
+		}
+
+		// If a single unit exceeds the token budget, recurse into finer separators
+		if countTextTokens(u) > maxTokens {
+			peeled := peelTrailingHeading()
+			flush()
+			current = nil
+			sub := splitByHierarchy(u, level+1, maxTokens, overlap)
+			if peeled != "" {
+				if len(sub) > 0 && countTextTokens(peeled+sep+sub[0]) <= maxTokens {
+					sub[0] = peeled + sep + sub[0]
+				} else {
+					chunks = append(chunks, peeled)
+				}
+			}
+			chunks = append(chunks, sub...)
+			continue
+		}
+
+		if len(current) == 0 {
+			current = append(current, u)
+			continue
+		}
+
+		candidate := strings.Join(append(append([]string{}, current...), u), sep)
+		if countTextTokens(candidate) > maxTokens {
+			peeled := peelTrailingHeading()
+			flush()
+			if peeled != "" {
+				if countTextTokens(peeled+sep+u) <= maxTokens {
+					current = []string{peeled, u}
+				} else {
+					chunks = append(chunks, peeled)
+					current = []string{u}
+				}
+			} else {
+				ov := computeOverlap()
+				if len(ov) > 0 && countTextTokens(strings.Join(append(append([]string{}, ov...), u), sep)) <= maxTokens {
+					current = append(ov, u)
+				} else {
+					current = []string{u}
+				}
+			}
+		} else {
+			current = append(current, u)
+		}
+	}
+
+	flush()
+	return chunks
+}
+
+// splitSentences splits text on Chinese/English sentence terminators without dropping punctuation.
+func splitSentences(text string) []string {
+	runes := []rune(text)
+	var sentences []string
+	var buf []rune
+
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		buf = append(buf, r)
+
+		isEnd := false
+		switch r {
+		case '。', '！', '？', '；':
+			isEnd = true
+		case '.', '!', '?':
+			// Avoid splitting decimals (3.14) or member access (obj.method)
+			if i == len(runes)-1 || unicode.IsSpace(runes[i+1]) {
+				isEnd = true
+			}
+		}
+
+		if isEnd {
+			for i+1 < len(runes) && runes[i+1] == ' ' {
+				i++
+				buf = append(buf, runes[i])
+			}
+			sentences = append(sentences, string(buf))
+			buf = nil
+		}
+	}
+
+	if len(buf) > 0 {
+		sentences = append(sentences, string(buf))
+	}
+	return sentences
+}
+
+// splitRunesByTokenBudget splits text on UTF-8 rune boundaries using binary search to stay within maxTokens.
+func splitRunesByTokenBudget(text string, maxTokens, overlap int) []string {
+	runes := []rune(text)
+	if len(runes) == 0 {
+		return nil
+	}
+
+	var chunks []string
+	start := 0
+
+	for start < len(runes) {
+		low, high := 1, len(runes)-start
+		best := 1
+		for low <= high {
+			mid := (low + high) / 2
+			if countTextTokens(string(runes[start:start+mid])) <= maxTokens {
+				best = mid
+				low = mid + 1
+			} else {
+				high = mid - 1
+			}
+		}
+
+		end := start + best
+		chunk := strings.TrimSpace(string(runes[start:end]))
+		if chunk != "" {
+			chunks = append(chunks, chunk)
+		}
+
+		if end >= len(runes) {
+			break
+		}
+
+		ovRunes := 0
+		if overlap > 0 {
+			for k := 1; k < best; k++ {
+				if countTextTokens(string(runes[end-k:end])) >= overlap {
+					ovRunes = k
 					break
 				}
 			}
-			currentLines = overlapLines
-			currentLen = accumulated
 		}
 
-		currentLines = append(currentLines, line)
-		currentLen += lineLen
+		nextStart := end - ovRunes
+		if nextStart <= start {
+			nextStart = end
+		}
+		start = nextStart
 	}
 
-	if len(currentLines) > 0 {
-		chunkStr := strings.TrimSpace(strings.Join(currentLines, "\n"))
-		if chunkStr != "" {
-			chunks = append(chunks, chunkStr)
-		}
-	}
 	return chunks
 }
 

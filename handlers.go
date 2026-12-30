@@ -182,7 +182,7 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 		ctx = context.WithValue(ctx, "auth_header", "Bearer "+body.CustomKey)
 	}
 
-	matchedDocs, vErr := queryVectorDB(ctx, body.Message, 3)
+	matchedDocs, vErr := queryVectorDB(ctx, body.Message, 5)
 
 	logPrintln("====================== RAG Vector Debug Info ============================")
 	logPrintf("User query: %s\n", body.Message)
