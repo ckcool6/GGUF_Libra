@@ -56,7 +56,7 @@ func getEmbeddingsURL(customURL string) string {
 }
 
 func llamaEmbeddingFunc(ctx context.Context, text string) ([]float32, error) {
-	apiURL := "http://127.0.0.1:8021/v1/embeddings"
+	apiURL := "http://127.0.0.1:8022/v1/embeddings"
 
 	if urlVal, ok := ctx.Value(embeddingURLKey).(string); ok && urlVal != "" {
 		apiURL = urlVal
