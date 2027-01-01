@@ -332,8 +332,13 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	if vErr == nil && len(ragSources) > 0 {
 		promptPrefix.WriteString("[Reference Context]:\n")
 		for _, src := range ragSources {
-			promptPrefix.WriteString(fmt.Sprintf("Document [D%d] (File: %s | Chunk #%d):\n%s\n---\n",
-				src.Index, src.File, src.ChunkIndex+1, src.Content))
+			truncNote := ""
+			if src.Truncated {
+				truncNote = fmt.Sprintf(" | WARNING: Partial excerpt (%d/%d chunks of oversized \"%s\" due to context limit)",
+					src.RecalledChunks, src.TotalScopeChunks, src.ScopeLabel)
+			}
+			promptPrefix.WriteString(fmt.Sprintf("Document [D%d] (File: %s | Chunk #%d%s):\n%s\n---\n",
+				src.Index, src.File, src.ChunkIndex+1, truncNote, src.Content))
 		}
 		promptPrefix.WriteString("Citation Instructions: When referencing the document excerpts above, cite them individually using separate brackets like [D1] or [D1][D2] (do NOT combine them like [D1, D2]).\n\n")
 	}
@@ -1163,12 +1168,15 @@ func uploadDocHandler(w http.ResponseWriter, r *http.Request) {
 		logPrintf("%s Warning: failed to persist raw document source for '%s': %v\n", tagWarn, header.Filename, saveErr)
 	}
 
+	oversizedScopes := detectOversizedCodeScopes(chunks, 4000, 12)
+
 	logPrintf("%s Extracted %d syntax chunks from \"%s\" and indexed into vector DB\n", tagOK, len(chunks), header.Filename)
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
-		"status":  "success",
-		"message": fmt.Sprintf("Successfully chunked and indexed %d code/text snippet(s)", len(chunks)),
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":           "success",
+		"message":          fmt.Sprintf("Successfully chunked and indexed %d code/text snippet(s)", len(chunks)),
+		"oversized_scopes": oversizedScopes,
 	})
 }
 

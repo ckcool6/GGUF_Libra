@@ -30,6 +30,7 @@ import {
     setRagSources,
     linkifyRagCitations,
     openOversizedDocModal,
+    renderRagTruncationBanner,
 } from "./rag-citation.js";
 
 
@@ -796,6 +797,10 @@ async function loadHistory() {
                         aiBubbleEl.dataset.raw = m.content;
                     }
 
+                    if (!isMergeContext && Array.isArray(m.rag_sources) && m.rag_sources.length > 0) {
+                        renderRagTruncationBanner(wrapper.querySelector(".flex-col"), m.rag_sources);
+                    }
+
                     if (m.archives && m.archives.length > 0) {
                         const archiveEntry = document.createElement("div");
                         archiveEntry.className = "mt-2 px-2";
@@ -1266,6 +1271,10 @@ function finalizeAiBubble(ctx) {
         renderedHtml = linkifyRagCitations(renderedHtml, ragSources);
     }
     ctx.aiBubbleDiv.innerHTML = renderedHtml;
+
+    if (ragSources && ragSources.length > 0) {
+        renderRagTruncationBanner(ctx.aiBubbleDiv.parentElement, ragSources);
+    }
 
     ctx.aiBubbleDiv.dataset.raw = ctx.fullText;
 
@@ -3030,12 +3039,33 @@ if (docInput) {
                 throw new Error(errData.error || "Document parsing or indexing failed");
             }
 
+            const okData = await res.json().catch(() => ({}));
+            const oversizedScopes = Array.isArray(okData.oversized_scopes) ? okData.oversized_scopes : [];
+
             // Display indexing success notice in chat box
             if (chatBox) {
+                const extraNoticeHtml = oversizedScopes.length > 0
+                    ? `<div class="mt-2 pt-2 border-t border-blue-200/70 dark:border-blue-800/50 text-[11px] text-amber-700 dark:text-amber-300 space-y-1">
+                        <div>⚠️ ${oversizedScopes.length} oversized block(s) exceed single-recall limit (4000 tokens / 12 chunks). Check the original source if querying full logic:</div>
+                        <div class="flex flex-wrap gap-1.5 mt-1">
+                            ${oversizedScopes.map((item) => `
+                                <button type="button"
+                                    class="rag-truncation-jump-btn px-2 py-0.5 rounded bg-amber-100/80 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 border border-amber-300/70 dark:border-amber-600/40 hover:underline cursor-pointer"
+                                    data-rag-file="${escapeHtml(file.name)}"
+                                    data-rag-chunk-index="${item.first_chunk_index}"
+                                    data-rag-notice="Oversized block (~${item.tokens} tokens, ${item.chunks} chunks). Scroll down from this position to inspect the full implementation.">
+                                    ${escapeHtml(item.scope)} (${item.chunks} chunks, ~${item.tokens} tokens) · View Original
+                                </button>
+                            `).join("")}
+                        </div>
+                       </div>`
+                    : "";
+
                 const noticeHtml = `
                     <div class="flex justify-center mb-4">
-                        <div class="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/50 text-xs font-mono">
-                            📚 Document "${escapeHtml(file.name)}" indexed successfully into knowledge base
+                        <div class="max-w-2xl px-3.5 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/50 text-xs font-mono">
+                            <div>📚 Document "${escapeHtml(file.name)}" indexed successfully into knowledge base</div>
+                            ${extraNoticeHtml}
                         </div>
                     </div>`;
                 chatBox.insertAdjacentHTML("beforeend", noticeHtml);

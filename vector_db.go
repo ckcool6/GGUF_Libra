@@ -1378,6 +1378,65 @@ func parseChunkRootScope(chunkContent string) (rootScope string, hasSymbolScope 
 	return inner, true, isPartSplit
 }
 
+type OversizedScopeInfo struct {
+	Scope           string `json:"scope"`
+	Chunks          int    `json:"chunks"`
+	Tokens          int    `json:"tokens"`
+	FirstChunkIndex int    `json:"first_chunk_index"`
+}
+
+func extractScopeLabel(rootScope string) string {
+	if idx := strings.Index(rootScope, " | "); idx != -1 {
+		return strings.TrimSpace(rootScope[idx+3:])
+	}
+	return strings.TrimSpace(rootScope)
+}
+
+// detectOversizedCodeScopes checks whether any single symbol scope exceeds the retrieval recall budget.
+func detectOversizedCodeScopes(chunks []string, maxRecallTokens, maxRecallChunks int) []OversizedScopeInfo {
+	type scopeAgg struct {
+		label      string
+		chunks     int
+		tokens     int
+		firstIndex int
+	}
+
+	aggMap := make(map[string]*scopeAgg)
+	var order []string
+
+	for idx, c := range chunks {
+		rootScope, hasSymbol, _ := parseChunkRootScope(c)
+		if !hasSymbol || rootScope == "" {
+			continue
+		}
+		agg, exists := aggMap[rootScope]
+		if !exists {
+			agg = &scopeAgg{
+				label:      extractScopeLabel(rootScope),
+				firstIndex: idx,
+			}
+			aggMap[rootScope] = agg
+			order = append(order, rootScope)
+		}
+		agg.chunks++
+		agg.tokens += countTextTokens(c)
+	}
+
+	var oversized []OversizedScopeInfo
+	for _, key := range order {
+		agg := aggMap[key]
+		if agg.tokens > maxRecallTokens || agg.chunks > maxRecallChunks {
+			oversized = append(oversized, OversizedScopeInfo{
+				Scope:           agg.label,
+				Chunks:          agg.chunks,
+				Tokens:          agg.tokens,
+				FirstChunkIndex: agg.firstIndex,
+			})
+		}
+	}
+	return oversized
+}
+
 // expandSameScopeSiblings enriches matched anchor chunks by pulling missing sibling chunks
 // that belong to the same symbol scope (e.g., all parts of a large function) within token limits.
 func expandSameScopeSiblings(anchors []RagSourceItem, maxTotalTokens int, maxTotalChunks int) []RagSourceItem {
@@ -1395,6 +1454,15 @@ func expandSameScopeSiblings(anchors []RagSourceItem, maxTotalTokens int, maxTot
 	type docKey struct {
 		file     string
 		chunkIdx int
+	}
+
+	type scopeTrack struct {
+		file      string
+		label     string
+		total     int
+		partLeft  int
+		partRight int
+		isPart    bool
 	}
 
 	docCache := make(map[string]*StoredRagDoc)
@@ -1431,12 +1499,10 @@ func expandSameScopeSiblings(anchors []RagSourceItem, maxTotalTokens int, maxTot
 		return true
 	}
 
-	// Track which (file, rootScope) pairs have already been expanded.
 	expandedScopes := make(map[string]bool)
+	scopeMeta := make(map[string]scopeTrack)
 
-	// Process anchors in descending relevance order so highest-ranked hits claim budget first.
 	for i, anchor := range anchors {
-		// Always preserve at least the top-1 anchor even if it slightly exceeds budget.
 		if !tryAdd(anchor, i == 0) {
 			continue
 		}
@@ -1458,7 +1524,6 @@ func expandSameScopeSiblings(anchors []RagSourceItem, maxTotalTokens int, maxTot
 			}
 			expandedScopes[scopeKey] = true
 
-			// Collect all sibling indices belonging to the same symbol scope.
 			var siblingIndices []int
 			for idx, chunkText := range doc.Chunks {
 				candScope, candHasSymbol, _ := parseChunkRootScope(chunkText)
@@ -1467,7 +1532,11 @@ func expandSameScopeSiblings(anchors []RagSourceItem, maxTotalTokens int, maxTot
 				}
 			}
 
-			// Sort siblings by proximity to the matched anchor so nearby context is prioritized if budget is tight.
+			scopeMeta[scopeKey] = scopeTrack{
+				label: extractScopeLabel(rootScope),
+				total: len(siblingIndices),
+			}
+
 			sort.SliceStable(siblingIndices, func(a, b int) bool {
 				distA := siblingIndices[a] - anchor.ChunkIndex
 				if distA < 0 {
@@ -1498,14 +1567,36 @@ func expandSameScopeSiblings(anchors []RagSourceItem, maxTotalTokens int, maxTot
 				}
 			}
 		} else if isPartSplit {
-			// For file-level oversized splits ("Part X/Y"), expand only contiguous neighboring parts.
+			// Find contiguous Part-split range around anchor.ChunkIndex
+			left, right := anchor.ChunkIndex, anchor.ChunkIndex
+			for left > 0 {
+				candScope, candHasSymbol, candIsPart := parseChunkRootScope(doc.Chunks[left-1])
+				if !candIsPart || candHasSymbol || candScope != rootScope {
+					break
+				}
+				left--
+			}
+			for right+1 < len(doc.Chunks) {
+				candScope, candHasSymbol, candIsPart := parseChunkRootScope(doc.Chunks[right+1])
+				if !candIsPart || candHasSymbol || candScope != rootScope {
+					break
+				}
+				right++
+			}
+
+			partKey := fmt.Sprintf("%s::part::%d-%d", anchor.File, left, right)
+			scopeMeta[partKey] = scopeTrack{
+				file:      anchor.File,
+				label:     extractScopeLabel(rootScope),
+				total:     right - left + 1,
+				partLeft:  left,
+				partRight: right,
+				isPart:    true,
+			}
+
 			for offset := 1; offset <= 4; offset++ {
 				for _, idx := range []int{anchor.ChunkIndex - offset, anchor.ChunkIndex + offset} {
-					if idx < 0 || idx >= len(doc.Chunks) {
-						continue
-					}
-					candScope, candHasSymbol, candIsPart := parseChunkRootScope(doc.Chunks[idx])
-					if !candIsPart || candHasSymbol || candScope != rootScope {
+					if idx < left || idx > right {
 						continue
 					}
 					siblingItem := RagSourceItem{
@@ -1520,8 +1611,15 @@ func expandSameScopeSiblings(anchors []RagSourceItem, maxTotalTokens int, maxTot
 		}
 	}
 
-	// Build anchor rank order per file+scope so expanded groups preserve overall relevance order,
-	// while chunks inside the same file appear in natural top-to-bottom source order.
+	// Count recalled chunks per symbol scope
+	recalledPerScope := make(map[string]int)
+	for _, item := range selected {
+		rs, hasSym, _ := parseChunkRootScope(item.Content)
+		if hasSym {
+			recalledPerScope[item.File+"::"+rs]++
+		}
+	}
+
 	fileBestRank := make(map[string]int)
 	for rank, a := range anchors {
 		if _, ok := fileBestRank[a.File]; !ok {
@@ -1531,6 +1629,40 @@ func expandSameScopeSiblings(anchors []RagSourceItem, maxTotalTokens int, maxTot
 
 	expanded := make([]RagSourceItem, 0, len(selected))
 	for _, item := range selected {
+		rs, hasSym, isPart := parseChunkRootScope(item.Content)
+		if hasSym {
+			scopeKey := item.File + "::" + rs
+			if meta, ok := scopeMeta[scopeKey]; ok {
+				recalled := recalledPerScope[scopeKey]
+				if recalled < meta.total {
+					item.Truncated = true
+					item.ScopeLabel = meta.label
+					item.RecalledChunks = recalled
+					item.TotalScopeChunks = meta.total
+				}
+			}
+		} else if isPart {
+			for _, meta := range scopeMeta {
+				if !meta.isPart || meta.file != item.File {
+					continue
+				}
+				if item.ChunkIndex >= meta.partLeft && item.ChunkIndex <= meta.partRight {
+					recalled := 0
+					for idx := meta.partLeft; idx <= meta.partRight; idx++ {
+						if _, exists := selected[docKey{file: item.File, chunkIdx: idx}]; exists {
+							recalled++
+						}
+					}
+					if recalled < meta.total {
+						item.Truncated = true
+						item.ScopeLabel = meta.label
+						item.RecalledChunks = recalled
+						item.TotalScopeChunks = meta.total
+					}
+					break
+				}
+			}
+		}
 		expanded = append(expanded, item)
 	}
 

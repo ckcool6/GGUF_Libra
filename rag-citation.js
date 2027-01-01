@@ -71,7 +71,7 @@ export function initRagCitations() {
     const chatBox = document.getElementById("chat-box");
     if (chatBox) {
         chatBox.addEventListener("click", (e) => {
-            const badge = e.target.closest(".rag-citation-badge");
+            const badge = e.target.closest(".rag-citation-badge, .rag-truncation-jump-btn");
             if (!badge) return;
 
             e.preventDefault();
@@ -82,6 +82,7 @@ export function initRagCitations() {
                 chunkIndex: parseInt(badge.dataset.ragChunkIndex || "0", 10),
                 content: badge.dataset.ragContent || "",
                 similarity: parseFloat(badge.dataset.ragSimilarity || "0"),
+                customNotice: badge.dataset.ragNotice || "",
             });
         });
     }
@@ -346,7 +347,7 @@ function renderDocumentWithHighlight(fullText, range, isCodeFile) {
 /**
  * Fetch the persisted original document (or fall back to the archived chunk) and open the viewer modal
  */
-export async function openRagDocModal({ file, chunkIndex, content, similarity }) {
+export async function openRagDocModal({ file, chunkIndex, content, similarity, customNotice = "" }) {
     activeHighlightId = "doc-viewer-highlight";
 
     if (docViewerChunkBadge) {
@@ -359,7 +360,7 @@ export async function openRagDocModal({ file, chunkIndex, content, similarity })
     }
     if (docViewerFooter) {
         docViewerFooter.textContent =
-            "Highlighted region indicates the retrieved passage referenced by the AI response.";
+            "Vector search only retrieves local snippets, not the full document.";
     }
 
     if (!docViewerModal || !docViewerPre) return;
@@ -377,8 +378,13 @@ export async function openRagDocModal({ file, chunkIndex, content, similarity })
         }
     }
     if (docViewerNotice) {
-        docViewerNotice.classList.add("hidden");
-        docViewerNotice.textContent = "";
+        if (customNotice) {
+            docViewerNotice.textContent = customNotice;
+            docViewerNotice.classList.remove("hidden");
+        } else {
+            docViewerNotice.classList.add("hidden");
+            docViewerNotice.textContent = "";
+        }
     }
 
     docViewerPre.textContent = "Loading original document...";
@@ -560,3 +566,68 @@ export function openOversizedDocModal({
     });
 }
 
+/**
+ * Render an amber warning banner below an AI bubble when any retrieved block was truncated by budget.
+ */
+export function renderRagTruncationBanner(wrapperCol, sources) {
+    if (!wrapperCol || !Array.isArray(sources) || sources.length === 0) return;
+
+    // Remove stale banner if re-rendering
+    wrapperCol.querySelector(".rag-truncation-banner")?.remove();
+
+    // Deduplicate truncated scopes so a multi-chunk function only shows one clean warning
+    const seen = new Set();
+    const truncatedItems = [];
+    for (const src of sources) {
+        if (!src || !src.truncated) continue;
+        const key = `${src.file}::${src.scope_label || src.chunk_index}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        truncatedItems.push(src);
+    }
+
+    if (truncatedItems.length === 0) return;
+
+    const banner = document.createElement("div");
+    banner.className =
+        "rag-truncation-banner mt-2 p-2.5 px-3 rounded-xl bg-amber-50/85 dark:bg-amber-950/35 backdrop-blur-md border border-amber-300/70 dark:border-amber-600/35 text-xs font-mono text-amber-800 dark:text-amber-300 flex flex-col gap-1.5 max-w-full shadow-2xs";
+
+    truncatedItems.forEach((src) => {
+        const row = document.createElement("div");
+        row.className = "flex flex-wrap items-center justify-between gap-2";
+
+        const labelText = src.scope_label
+            ? `${src.file} · ${src.scope_label}`
+            : `${src.file} (Chunk #${(src.chunk_index ?? 0) + 1})`;
+        const ratioText =
+            src.recalled_chunks && src.total_scope_chunks
+                ? ` (${src.recalled_chunks}/${src.total_scope_chunks} chunks recalled)`
+                : "";
+
+        const msgSpan = document.createElement("span");
+        msgSpan.className = "leading-relaxed break-words";
+        msgSpan.textContent = `⚠️ Oversized block exceeded context limit${ratioText}: ${labelText}`;
+
+        const jumpBtn = document.createElement("button");
+        jumpBtn.type = "button";
+        jumpBtn.className =
+            "rag-truncation-jump-btn shrink-0 px-2 py-0.5 rounded-md bg-amber-200/70 hover:bg-amber-300/80 dark:bg-amber-500/20 dark:hover:bg-amber-500/35 text-amber-900 dark:text-amber-200 border border-amber-400/50 dark:border-amber-500/40 font-semibold transition-all cursor-pointer active:scale-95";
+        jumpBtn.textContent = "View Original";
+        jumpBtn.dataset.ragFile = src.file;
+        jumpBtn.dataset.ragChunkIndex = String(src.chunk_index ?? 0);
+        jumpBtn.dataset.ragContent = src.content || "";
+        jumpBtn.dataset.ragSimilarity = String(src.similarity ?? 0);
+        jumpBtn.dataset.ragNotice = `Notice: "${src.scope_label || src.file}" exceeded the retrieval context limit${ratioText}. Jumped to the matched excerpt below — scroll to inspect the full source.`;
+
+        row.appendChild(msgSpan);
+        row.appendChild(jumpBtn);
+        banner.appendChild(row);
+    });
+
+    const aiBubble = wrapperCol.querySelector(".ai-bubble");
+    if (aiBubble) {
+        aiBubble.insertAdjacentElement("afterend", banner);
+    } else {
+        wrapperCol.appendChild(banner);
+    }
+}

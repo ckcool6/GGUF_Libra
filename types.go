@@ -95,9 +95,13 @@ type SearchGatewayResponse struct {
 
 // RagSourceItem represents a retrieved document chunk used for [D1], [D2] citations.
 type RagSourceItem struct {
-	Index      int     `json:"index"`       // 1-based citation number
-	File       string  `json:"file"`        // Original filename
-	ChunkIndex int     `json:"chunk_index"` // 0-based chunk index in the document
-	Content    string  `json:"content"`     // Chunk text snippet
-	Similarity float32 `json:"similarity"`  // Cosine similarity score
+	Index            int     `json:"index"`                        // 1-based citation number
+	File             string  `json:"file"`                         // Original filename
+	ChunkIndex       int     `json:"chunk_index"`                  // 0-based chunk index in the document
+	Content          string  `json:"content"`                      // Chunk text snippet
+	Similarity       float32 `json:"similarity"`                   // Cosine similarity score
+	Truncated        bool    `json:"truncated,omitempty"`          // True if scope/parts exceeded retrieval budget
+	ScopeLabel       string  `json:"scope_label,omitempty"`        // e.g., "function createNotebookBar(...)"
+	RecalledChunks   int     `json:"recalled_chunks,omitempty"`    // Chunks actually sent to LLM for this scope
+	TotalScopeChunks int     `json:"total_scope_chunks,omitempty"` // Total chunks of this scope in original file
 }
