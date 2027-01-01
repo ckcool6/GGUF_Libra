@@ -192,7 +192,12 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 		logPrintf("%s \033[38;2;230;130;50mMissed\033[0m No relevant snippets matched\n", tagInfo)
 	} else {
 		logPrintf("%s Retrieval successful, \033[1;34mmatched\033[0m %d snippet(s)\n", tagOK, len(ragSources))
-		logPrintf("%s Preview of first matched snippet:\n%s\n", tagInfo, ragSources[0].Content)
+		for _, src := range ragSources {
+			// Collapse newlines and indentation spaces for compact single-line preview.
+			compact := strings.Join(strings.Fields(truncateRunes(src.Content, 300)), " ")
+			logPrintf("  [D%d] %s (Chunk #%d, Sim: %.4f) -> %s...\n",
+				src.Index, src.File, src.ChunkIndex+1, src.Similarity, truncateRunes(compact, 140))
+		}
 	}
 	logPrintln("=========================================================================")
 
