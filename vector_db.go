@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1015,9 +1016,212 @@ func addChunksToVectorDB(ctx context.Context, chunks []string, filename string) 
 	return col.AddDocuments(ctx, docs, 4)
 }
 
-// queryVectorDBWithSources retrieves relevant chunks above the similarity threshold
-// along with citation metadata ([D1], [D2], ...) for frontend jump-to-source linking.
+type queryCodeHints struct {
+	identifiers []string
+	preferExts  map[string]bool
+}
+
+var queryStopwords = map[string]bool{
+	"func": true, "function": true, "async": true, "def": true, "class": true,
+	"struct": true, "type": true, "interface": true, "var": true, "let": true,
+	"const": true, "return": true, "if": true, "else": true, "for": true,
+	"while": true, "switch": true, "case": true, "import": true, "package": true,
+	"export": true, "default": true, "true": true, "false": true, "null": true,
+	"nil": true, "err": true, "error": true, "this": true, "that": true,
+	"what": true, "how": true, "why": true, "where": true, "when": true,
+	"file": true, "code": true, "chunk": true,
+}
+
+// extractQueryCodeHints parses code identifiers and language hints from the user query.
+func extractQueryCodeHints(query string) queryCodeHints {
+	hints := queryCodeHints{
+		preferExts: make(map[string]bool),
+	}
+
+	lowerQuery := strings.ToLower(query)
+
+	// Detect explicit language keywords or file extension hints.
+	if strings.Contains(lowerQuery, "function ") || strings.Contains(lowerQuery, ".js") || strings.Contains(lowerQuery, ".jsx") {
+		hints.preferExts[".js"] = true
+		hints.preferExts[".jsx"] = true
+		hints.preferExts[".mjs"] = true
+	}
+	if strings.Contains(lowerQuery, "func ") || strings.Contains(lowerQuery, ".go") {
+		hints.preferExts[".go"] = true
+	}
+	if strings.Contains(lowerQuery, "def ") || strings.Contains(lowerQuery, ".py") {
+		hints.preferExts[".py"] = true
+		hints.preferExts[".pyw"] = true
+	}
+	if strings.Contains(lowerQuery, ".cpp") || strings.Contains(lowerQuery, ".hpp") || strings.Contains(lowerQuery, ".cc") {
+		hints.preferExts[".cpp"] = true
+		hints.preferExts[".hpp"] = true
+		hints.preferExts[".cc"] = true
+		hints.preferExts[".h"] = true
+	}
+
+	// Tokenize ASCII identifier-like segments (letters, digits, '_', '.').
+	seen := make(map[string]bool)
+	var buf strings.Builder
+	flush := func() {
+		if buf.Len() == 0 {
+			return
+		}
+		tok := strings.Trim(buf.String(), ".")
+		buf.Reset()
+
+		if len(tok) < 2 {
+			return
+		}
+		low := strings.ToLower(tok)
+		if queryStopwords[low] {
+			return
+		}
+		if !seen[tok] {
+			seen[tok] = true
+			hints.identifiers = append(hints.identifiers, tok)
+		}
+	}
+
+	for _, r := range query {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '.' {
+			buf.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+
+	return hints
+}
+
+// containsExactToken checks whether text contains token bounded by non-identifier characters.
+func containsExactToken(text, token string, caseSensitive bool) bool {
+	if token == "" || text == "" {
+		return false
+	}
+	haystack := text
+	needle := token
+	if !caseSensitive {
+		haystack = strings.ToLower(text)
+		needle = strings.ToLower(token)
+	}
+
+	isIdentChar := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+	}
+
+	offset := 0
+	for {
+		idx := strings.Index(haystack[offset:], needle)
+		if idx == -1 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(needle)
+
+		leftOK := start == 0 || !isIdentChar(haystack[start-1])
+		rightOK := end == len(haystack) || !isIdentChar(haystack[end])
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+}
+
+// hasSymbolDefinition checks if body defines the given identifier as a function, method, class, or type.
+func hasSymbolDefinition(body, ident string) bool {
+	prefixes := []string{
+		"func " + ident,
+		"function " + ident,
+		"def " + ident,
+		"class " + ident,
+		"type " + ident,
+		"const " + ident,
+		") " + ident + "(", // Go receiver method: func (r *T) MethodName(
+	}
+	for _, p := range prefixes {
+		if strings.Contains(body, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// computeLexicalBoost scores exact identifier, breadcrumb scope, definition, and file extension matches.
+func computeLexicalBoost(content string, fileName string, hints queryCodeHints) float32 {
+	if len(hints.identifiers) == 0 && len(hints.preferExts) == 0 {
+		return 0
+	}
+
+	// Split the first breadcrumb line from the chunk body.
+	header := content
+	body := content
+	if nlIdx := strings.IndexByte(content, '\n'); nlIdx != -1 {
+		header = content[:nlIdx]
+		body = content[nlIdx+1:]
+	}
+
+	var boost float32
+	matchedAnyIdent := false
+	lowerFileName := strings.ToLower(fileName)
+
+	for _, ident := range hints.identifiers {
+		lowerIdent := strings.ToLower(ident)
+
+		// 1. Filename match (e.g., "handlers.go" or "chat.js").
+		if lowerFileName == lowerIdent || strings.Contains(lowerFileName, lowerIdent) {
+			boost += 0.10
+			matchedAnyIdent = true
+			continue
+		}
+
+		// 2. Breadcrumb scope match (e.g., "// [File: handlers.go | func chatHandler(...)]").
+		if containsExactToken(header, ident, true) {
+			boost += 0.14
+			matchedAnyIdent = true
+		} else if containsExactToken(header, ident, false) {
+			boost += 0.08
+			matchedAnyIdent = true
+		}
+
+		// 3. Symbol definition or exact identifier match inside the chunk body.
+		if hasSymbolDefinition(body, ident) {
+			boost += 0.12
+			matchedAnyIdent = true
+		} else if containsExactToken(body, ident, true) {
+			boost += 0.05
+			matchedAnyIdent = true
+		} else if containsExactToken(body, ident, false) {
+			boost += 0.02
+			matchedAnyIdent = true
+		}
+	}
+
+	// Apply subtle extension tie-breaker only when at least one identifier matched.
+	if matchedAnyIdent && len(hints.preferExts) > 0 {
+		ext := strings.ToLower(filepath.Ext(fileName))
+		if hints.preferExts[ext] {
+			boost += 0.03
+		}
+	}
+
+	// Cap total lexical boost to prevent overriding unrelated semantic noise.
+	const maxBoost float32 = 0.25
+	if boost > maxBoost {
+		boost = maxBoost
+	}
+	return boost
+}
+
+// queryVectorDBWithSources retrieves relevant chunks using a default token budget.
 func queryVectorDBWithSources(ctx context.Context, query string, topK int) ([]RagSourceItem, error) {
+	return queryVectorDBWithBudget(ctx, query, topK, 4000)
+}
+
+// queryVectorDBWithBudget retrieves relevant chunks using semantic similarity, lexical symbol reranking,
+// and same-scope sibling expansion within the given token budget.
+func queryVectorDBWithBudget(ctx context.Context, query string, topK int, maxRagTokens int) ([]RagSourceItem, error) {
 	ragMu.Lock()
 	col := ragCollection
 	ragMu.Unlock()
@@ -1026,50 +1230,322 @@ func queryVectorDBWithSources(ctx context.Context, query string, topK int) ([]Ra
 		return nil, nil
 	}
 
-	// Get the total number of documents in the current collection.
 	docCount := col.Count()
 	if docCount == 0 {
 		return nil, nil
 	}
 
-	// Dynamically cap topK to ensure it does not exceed the actual document count.
-	if topK > docCount {
-		topK = docCount
+	hints := extractQueryCodeHints(query)
+
+	// When the query contains code identifiers or language/file hints, inspect a wide
+	// candidate pool (up to 1000 chunks) so exact symbol matches are never crowded out
+	// before lexical reranking runs.
+	candidateK := topK * 4
+	if candidateK < 15 {
+		candidateK = 15
+	}
+	if len(hints.identifiers) > 0 || len(hints.preferExts) > 0 {
+		candidateK = docCount
+		if candidateK > 1000 {
+			candidateK = 1000
+		}
+	}
+	if candidateK > docCount {
+		candidateK = docCount
 	}
 
-	results, err := col.Query(ctx, query, topK, nil, nil)
+	results, err := col.Query(ctx, query, candidateK, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	// Set the minimum threshold (typically between 0.40 and 0.55 depending on your embedding model).
-	const minSimilarity float32 = 0.45
+	const minSemanticFloor float32 = 0.25
+	const minFinalScore float32 = 0.45
 
-	var matchedSources []RagSourceItem
+	type scoredResult struct {
+		res        chromem.Result
+		boost      float32
+		finalScore float32
+		chunkIdx   int
+	}
+
+	candidates := make([]scoredResult, 0, len(results))
 	for _, res := range results {
-		// Log similarity score to calibrate the threshold during testing.
-		logPrintf("[RAG Debug] Doc: %s | Similarity: %.4f (Threshold: %.2f)\n", res.ID, res.Similarity, minSimilarity)
+		// Reject pure semantic noise before applying lexical boosts.
+		if res.Similarity < minSemanticFloor {
+			continue
+		}
 
-		// Only include documents that pass the relevance threshold.
-		if res.Similarity >= minSimilarity {
-			chunkIdx := 0
-			if idxStr, ok := res.Metadata["chunk_index"]; ok {
-				if parsed, convErr := strconv.Atoi(idxStr); convErr == nil {
-					chunkIdx = parsed
-				}
+		fileName := res.Metadata["file"]
+		boost := computeLexicalBoost(res.Content, fileName, hints)
+		finalScore := res.Similarity + boost
+
+		chunkIdx := 0
+		if idxStr, ok := res.Metadata["chunk_index"]; ok {
+			if parsed, convErr := strconv.Atoi(idxStr); convErr == nil {
+				chunkIdx = parsed
 			}
+		}
 
-			matchedSources = append(matchedSources, RagSourceItem{
-				Index:      len(matchedSources) + 1,
-				File:       res.Metadata["file"],
-				ChunkIndex: chunkIdx,
-				Content:    res.Content,
-				Similarity: res.Similarity,
+		candidates = append(candidates, scoredResult{
+			res:        res,
+			boost:      boost,
+			finalScore: finalScore,
+			chunkIdx:   chunkIdx,
+		})
+	}
+
+	// Sort candidates by combined score descending (tie-break by file and chunk order).
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].finalScore != candidates[j].finalScore {
+			return candidates[i].finalScore > candidates[j].finalScore
+		}
+		if candidates[i].res.Metadata["file"] == candidates[j].res.Metadata["file"] {
+			return candidates[i].chunkIdx < candidates[j].chunkIdx
+		}
+		return false
+	})
+
+	var anchorSources []RagSourceItem
+	for idx, cand := range candidates {
+		if len(anchorSources) >= topK {
+			break
+		}
+		// Stop once scores drop below threshold and we have already logged topK candidates.
+		if cand.finalScore < minFinalScore && idx >= topK {
+			break
+		}
+
+		logPrintf("[RAG Debug] Doc: %s | RawSim: %.4f | Boost: +%.4f | Final: %.4f (Threshold: %.2f)\n",
+			cand.res.ID, cand.res.Similarity, cand.boost, cand.finalScore, minFinalScore)
+
+		if cand.finalScore >= minFinalScore {
+			anchorSources = append(anchorSources, RagSourceItem{
+				Index:      len(anchorSources) + 1,
+				File:       cand.res.Metadata["file"],
+				ChunkIndex: cand.chunkIdx,
+				Content:    cand.res.Content,
+				Similarity: cand.finalScore,
 			})
 		}
 	}
 
-	return matchedSources, nil
+	if len(anchorSources) == 0 {
+		return nil, nil
+	}
+
+	expandedSources := expandSameScopeSiblings(anchorSources, maxRagTokens, 12)
+	if len(expandedSources) != len(anchorSources) {
+		logPrintf("[RAG Expand] Expanded %d anchor(s) into %d chunk(s) (token budget: %d)\n",
+			len(anchorSources), len(expandedSources), maxRagTokens)
+	}
+
+	return expandedSources, nil
+}
+
+// parseChunkRootScope extracts the top-level symbol scope (e.g., "File: handlers.go | func chatHandler(...)")
+// from the chunk's breadcrumb header line.
+func parseChunkRootScope(chunkContent string) (rootScope string, hasSymbolScope bool, isPartSplit bool) {
+	firstLine := chunkContent
+	if nlIdx := strings.IndexByte(chunkContent, '\n'); nlIdx != -1 {
+		firstLine = chunkContent[:nlIdx]
+	}
+
+	openIdx := strings.IndexByte(firstLine, '[')
+	closeIdx := strings.LastIndexByte(firstLine, ']')
+	if openIdx == -1 || closeIdx <= openIdx+1 {
+		return "", false, false
+	}
+
+	inner := strings.TrimSpace(firstLine[openIdx+1 : closeIdx])
+
+	// Strip trailing " | Part X/Y" suffix if present.
+	if partIdx := strings.Index(inner, " | Part "); partIdx != -1 {
+		isPartSplit = true
+		inner = strings.TrimSpace(inner[:partIdx])
+	}
+
+	// Only chunks drilled into a specific function/class/block contain " | ".
+	if !strings.Contains(inner, " | ") {
+		return inner, false, isPartSplit
+	}
+
+	// Normalize nested sub-scopes (e.g., "File: a.go | func Foo() > bar") back to the parent symbol.
+	if nestedIdx := strings.Index(inner, " > "); nestedIdx != -1 {
+		inner = strings.TrimSpace(inner[:nestedIdx])
+	}
+
+	return inner, true, isPartSplit
+}
+
+// expandSameScopeSiblings enriches matched anchor chunks by pulling missing sibling chunks
+// that belong to the same symbol scope (e.g., all parts of a large function) within token limits.
+func expandSameScopeSiblings(anchors []RagSourceItem, maxTotalTokens int, maxTotalChunks int) []RagSourceItem {
+	if len(anchors) == 0 {
+		return anchors
+	}
+
+	if maxTotalTokens <= 0 {
+		maxTotalTokens = 4000
+	}
+	if maxTotalChunks <= 0 {
+		maxTotalChunks = 12
+	}
+
+	type docKey struct {
+		file     string
+		chunkIdx int
+	}
+
+	docCache := make(map[string]*StoredRagDoc)
+	getDoc := func(fileName string) *StoredRagDoc {
+		if doc, ok := docCache[fileName]; ok {
+			return doc
+		}
+		doc, err := loadRagDocSource(fileName)
+		if err != nil {
+			docCache[fileName] = nil
+			return nil
+		}
+		docCache[fileName] = doc
+		return doc
+	}
+
+	selected := make(map[docKey]RagSourceItem)
+	usedTokens := 0
+
+	tryAdd := func(item RagSourceItem, force bool) bool {
+		key := docKey{file: item.File, chunkIdx: item.ChunkIndex}
+		if _, exists := selected[key]; exists {
+			return true
+		}
+		if len(selected) >= maxTotalChunks {
+			return false
+		}
+		toks := countTextTokens(item.Content)
+		if !force && usedTokens+toks > maxTotalTokens {
+			return false
+		}
+		selected[key] = item
+		usedTokens += toks
+		return true
+	}
+
+	// Track which (file, rootScope) pairs have already been expanded.
+	expandedScopes := make(map[string]bool)
+
+	// Process anchors in descending relevance order so highest-ranked hits claim budget first.
+	for i, anchor := range anchors {
+		// Always preserve at least the top-1 anchor even if it slightly exceeds budget.
+		if !tryAdd(anchor, i == 0) {
+			continue
+		}
+
+		rootScope, hasSymbolScope, isPartSplit := parseChunkRootScope(anchor.Content)
+		if !hasSymbolScope && !isPartSplit {
+			continue
+		}
+
+		doc := getDoc(anchor.File)
+		if doc == nil || len(doc.Chunks) == 0 {
+			continue
+		}
+
+		if hasSymbolScope {
+			scopeKey := anchor.File + "::" + rootScope
+			if expandedScopes[scopeKey] {
+				continue
+			}
+			expandedScopes[scopeKey] = true
+
+			// Collect all sibling indices belonging to the same symbol scope.
+			var siblingIndices []int
+			for idx, chunkText := range doc.Chunks {
+				candScope, candHasSymbol, _ := parseChunkRootScope(chunkText)
+				if candHasSymbol && candScope == rootScope {
+					siblingIndices = append(siblingIndices, idx)
+				}
+			}
+
+			// Sort siblings by proximity to the matched anchor so nearby context is prioritized if budget is tight.
+			sort.SliceStable(siblingIndices, func(a, b int) bool {
+				distA := siblingIndices[a] - anchor.ChunkIndex
+				if distA < 0 {
+					distA = -distA
+				}
+				distB := siblingIndices[b] - anchor.ChunkIndex
+				if distB < 0 {
+					distB = -distB
+				}
+				if distA != distB {
+					return distA < distB
+				}
+				return siblingIndices[a] < siblingIndices[b]
+			})
+
+			for _, idx := range siblingIndices {
+				if idx == anchor.ChunkIndex {
+					continue
+				}
+				siblingItem := RagSourceItem{
+					File:       anchor.File,
+					ChunkIndex: idx,
+					Content:    doc.Chunks[idx],
+					Similarity: anchor.Similarity,
+				}
+				if !tryAdd(siblingItem, false) {
+					break
+				}
+			}
+		} else if isPartSplit {
+			// For file-level oversized splits ("Part X/Y"), expand only contiguous neighboring parts.
+			for offset := 1; offset <= 4; offset++ {
+				for _, idx := range []int{anchor.ChunkIndex - offset, anchor.ChunkIndex + offset} {
+					if idx < 0 || idx >= len(doc.Chunks) {
+						continue
+					}
+					candScope, candHasSymbol, candIsPart := parseChunkRootScope(doc.Chunks[idx])
+					if !candIsPart || candHasSymbol || candScope != rootScope {
+						continue
+					}
+					siblingItem := RagSourceItem{
+						File:       anchor.File,
+						ChunkIndex: idx,
+						Content:    doc.Chunks[idx],
+						Similarity: anchor.Similarity,
+					}
+					tryAdd(siblingItem, false)
+				}
+			}
+		}
+	}
+
+	// Build anchor rank order per file+scope so expanded groups preserve overall relevance order,
+	// while chunks inside the same file appear in natural top-to-bottom source order.
+	fileBestRank := make(map[string]int)
+	for rank, a := range anchors {
+		if _, ok := fileBestRank[a.File]; !ok {
+			fileBestRank[a.File] = rank
+		}
+	}
+
+	expanded := make([]RagSourceItem, 0, len(selected))
+	for _, item := range selected {
+		expanded = append(expanded, item)
+	}
+
+	sort.SliceStable(expanded, func(i, j int) bool {
+		if expanded[i].File != expanded[j].File {
+			return fileBestRank[expanded[i].File] < fileBestRank[expanded[j].File]
+		}
+		return expanded[i].ChunkIndex < expanded[j].ChunkIndex
+	})
+
+	for i := range expanded {
+		expanded[i].Index = i + 1
+	}
+
+	return expanded
 }
 
 // queryVectorDB preserves compatibility for callers that only need raw content strings.
