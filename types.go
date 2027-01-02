@@ -16,13 +16,14 @@ type Message struct {
 	RagSources    []RagSourceItem    `json:"rag_sources,omitempty"`    // Persisted RAG citation sources
 	SearchSources []SearchSourceItem `json:"search_sources,omitempty"` // Persisted web search citation sources
 
-	Branch    string  `json:"branch,omitempty"` // "main" or "side"
-	CreatedAt int64   `json:"created_at"`
-	PromptID  string  `json:"prompt_id,omitempty"`
-	Discarded bool    `json:"discarded,omitempty"`
-	Model     string  `json:"model,omitempty"`
-	Tokens    int     `json:"tokens,omitempty"`
-	Elapsed   float64 `json:"elapsed,omitempty"`
+	Branch       string  `json:"branch,omitempty"` // "main" or "side"
+	CreatedAt    int64   `json:"created_at"`
+	PromptID     string  `json:"prompt_id,omitempty"`
+	Discarded    bool    `json:"discarded,omitempty"`
+	Model        string  `json:"model,omitempty"`
+	PromptTokens int     `json:"prompt_tokens,omitempty"` // Estimated input tokens including silent prefix
+	Tokens       int     `json:"tokens,omitempty"`
+	Elapsed      float64 `json:"elapsed,omitempty"`
 }
 
 type SystemPromptConfig struct {

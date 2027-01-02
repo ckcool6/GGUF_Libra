@@ -455,7 +455,7 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Streaming transfer and post-processing
-	aiFullContent, stats, streamSuccess := forwardStreamData(w, r, resp.Body, searchSources, ragSources, remainingCredits)
+	aiFullContent, stats, streamSuccess := forwardStreamData(w, r, resp.Body, searchSources, ragSources, remainingCredits, actualPromptTokens)
 
 	if streamSuccess || aiFullContent != "" {
 		mu.Lock()
@@ -466,6 +466,7 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 			SearchSources: searchSources, // Persist web search sources for clickable citations in history
 			CreatedAt:     time.Now().UnixMilli(),
 			Model:         stats.Model,
+			PromptTokens:  actualPromptTokens,
 			Tokens:        stats.Tokens,
 			Elapsed:       stats.Elapsed,
 		})
@@ -841,7 +842,7 @@ type streamStats struct {
 	Elapsed float64
 }
 
-func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadCloser, sources []SearchSourceItem, ragSources []RagSourceItem, credits int) (string, streamStats, bool) {
+func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadCloser, sources []SearchSourceItem, ragSources []RagSourceItem, credits int, promptTokens int) (string, streamStats, bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -877,6 +878,17 @@ func forwardStreamData(w http.ResponseWriter, r *http.Request, respBody io.ReadC
 			"rag_sources": ragSources,
 		})
 		fmt.Fprintf(w, "data: %s\n\n", string(ragPayload))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	// Emit estimated input token count (including silent prefix) at the start of the SSE stream
+	if promptTokens > 0 {
+		promptPayload, _ := json.Marshal(map[string]interface{}{
+			"prompt_tokens": promptTokens,
+		})
+		fmt.Fprintf(w, "data: %s\n\n", string(promptPayload))
 		if flusher != nil {
 			flusher.Flush()
 		}

@@ -773,11 +773,15 @@ async function loadHistory() {
                         const modelName = escapeHtml(String(m.model || "GGUF Model"));
                         const elapsed = Number(m.elapsed || 0);
                         const tokens = Number(m.tokens || 0);
+                        const promptTokens = Number(m.prompt_tokens || 0);
                         const speed = (tokens / (elapsed || 1)).toFixed(1);
+                        const tokenSummary = promptTokens > 0
+                            ? `(in ${promptTokens} / out ${tokens} tokens / ${speed} t/s)`
+                            : `(total ${tokens} tokens / speed ${speed} t/s)`;
                         metaHtml = `
                             <div id="meta-hist-${idx}" class="flex items-center gap-3 px-2 mt-1.5 text-xs text-gray-400 dark:text-gray-400 font-['JetBrains_Mono'] opacity-80">
                                 <span class="bg-gray-100 dark:bg-white/5 px-1.5 py-0.5 rounded text-[11px]">${modelName}</span>
-                                <span> took ${elapsed.toFixed(1)}s  (total ${tokens} tokens / speed ${speed} t/s)</span>
+                                <span> took ${elapsed.toFixed(1)}s  ${tokenSummary}</span>
                             </div>`;
                     }
 
@@ -1053,6 +1057,11 @@ const streamChunkHandlers = {
             loadingTextSpan.innerText = "Thinking...";
         }
     },
+    prompt_tokens: (json, ctx) => {
+        if (typeof json.prompt_tokens === "number" && json.prompt_tokens > 0) {
+            ctx.promptTokens = json.prompt_tokens;
+        }
+    },
     rag_sources: (json, ctx) => {
         setRagSources(json.rag_sources);
     },
@@ -1126,6 +1135,7 @@ async function handleStreamResponse(response) {
         isFirstChunk: true,
         aiBubbleDiv: null,
         tokenCount: 0,
+        promptTokens: 0, // Estimated input tokens including silent prefix
         startTime: null,
         modelName: "GGUF Model",
         currentBubbleId: "",
@@ -1293,7 +1303,10 @@ function finalizeAiBubble(ctx) {
             `speed-${ctx.currentBubbleId}`,
         );
         if (speedSpan) {
-            speedSpan.innerHTML = ` took ${elapsed.toFixed(1)}s  (total ${ctx.tokenCount} tokens / speed ${speed} t/s)`;
+            const tokenSummary = ctx.promptTokens > 0
+                ? `(in ${ctx.promptTokens} / out ${ctx.tokenCount} tokens / ${speed} t/s)`
+                : `(total ${ctx.tokenCount} tokens / speed ${speed} t/s)`;
+            speedSpan.innerHTML = ` took ${elapsed.toFixed(1)}s  ${tokenSummary}`;
         }
     }
 
