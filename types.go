@@ -9,7 +9,9 @@ type Message struct {
 	Content string `json:"content"`
 	// Base64-encoded image data stored in history.
 	// omitempty omits this field from the generated JSON if no image is present.
-	Image string `json:"image,omitempty"`
+	// Legacy single image field kept for backward compatibility with older history JSON files.
+	Image  string   `json:"image,omitempty"`
+	Images []string `json:"images,omitempty"`
 
 	Archives      [][]Message        `json:"archives,omitempty"`
 	Abstract      string             `json:"abstract,omitempty"`
@@ -43,11 +45,12 @@ type reqBody struct {
 	EnableSearch           bool   `json:"enable_search"`
 	SearchKey              string `json:"search_key"`
 	CustomSearchGatewayUrl string `json:"custom_search_gateway_url"`
-	// Receives the base64-encoded image sent from the frontend.
-	Image              string `json:"image"`
-	CustomUrl          string `json:"custom_url"`
-	CustomKey          string `json:"custom_key"`
-	CustomEmbeddingUrl string `json:"custom_embedding_url"`
+	// Receives base64-encoded image(s) sent from the frontend (max 3).
+	Image              string   `json:"image"`
+	Images             []string `json:"images,omitempty"`
+	CustomUrl          string   `json:"custom_url"`
+	CustomKey          string   `json:"custom_key"`
+	CustomEmbeddingUrl string   `json:"custom_embedding_url"`
 }
 
 type chatlist struct {

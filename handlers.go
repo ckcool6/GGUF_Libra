@@ -57,6 +57,20 @@ func getLlamaMaxCtx(customURL string) int {
 	return 512
 }
 
+const maxImagesPerMessage = 3
+
+// getMessageImages returns all base64 images attached to a message,
+// supporting both the new Images slice and the legacy single Image field.
+func getMessageImages(msg Message) []string {
+	if len(msg.Images) > 0 {
+		return msg.Images
+	}
+	if msg.Image != "" {
+		return []string{msg.Image}
+	}
+	return nil
+}
+
 func getMessageTokens(msg Message) int {
 	// Base tokens (Role + Content)
 	tokens := 4
@@ -64,10 +78,10 @@ func getMessageTokens(msg Message) int {
 	tokens += len(tkm.Encode(msg.Content, nil, nil))
 
 	// Image tokens
-	if msg.Image != "" {
-		// Images processed via mmproj occupy fixed visual token slots.
-		// 1024 is a conservative and standard estimation.
-		tokens += 1024
+	// Images processed via mmproj occupy fixed visual token slots.
+	// 1024 per image is a conservative and standard estimation.
+	if imgs := getMessageImages(msg); len(imgs) > 0 {
+		tokens += 1024 * len(imgs)
 	}
 	return tokens
 }
@@ -134,6 +148,27 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	if err := parse_input(r, w, &body); err != nil {
 		return
 	}
+
+	// Normalize and validate attached images (max 3 per message, backward-compatible with legacy Image field)
+	if len(body.Images) == 0 && body.Image != "" {
+		body.Images = []string{body.Image}
+	}
+	var cleanedImages []string
+	for _, img := range body.Images {
+		if strings.TrimSpace(img) != "" {
+			cleanedImages = append(cleanedImages, img)
+		}
+	}
+	if len(cleanedImages) > maxImagesPerMessage {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{
+			"error": fmt.Sprintf("Maximum %d images allowed per message.", maxImagesPerMessage),
+		})
+		return
+	}
+	body.Images = cleanedImages
+	body.Image = "" // Prevent duplicating base64 data in history JSON
 
 	// Acquire local reference and immediately release global mutex
 	mu.Lock()
@@ -497,11 +532,11 @@ func prepareSendHistory(chain *chatChain, body *reqBody, maxCtx int, prefixToken
 		return
 	}
 
-	// Message entry must include Image
+	// Message entry must preserve attached images (max 3)
 	chain.DialogContent.ChatHistory = append(chain.DialogContent.ChatHistory, Message{
 		Role:      "user",
 		Content:   body.Message,
-		Image:     body.Image, // Base64 image must be preserved in history
+		Images:    body.Images,
 		CreatedAt: time.Now().UnixMilli(),
 	})
 	chain.DialogContent.UserMsgIndex = len(chain.DialogContent.ChatHistory) - 1
@@ -1017,16 +1052,17 @@ func sendRequestToLlama(r *http.Request, body *reqBody, history []Message) (*htt
 	formattedMessages := make([]LlamaMessage, 0, len(history))
 
 	for _, m := range history {
-		if m.Image != "" {
-			// Image present: construct []LlamaContent slice
-			contentArray := []LlamaContent{
-				{Type: "text", Text: m.Content},
-				{
+		if imgs := getMessageImages(m); len(imgs) > 0 {
+			// Images present: construct []LlamaContent slice with text followed by all image_url items
+			contentArray := make([]LlamaContent, 0, 1+len(imgs))
+			contentArray = append(contentArray, LlamaContent{Type: "text", Text: m.Content})
+			for _, img := range imgs {
+				contentArray = append(contentArray, LlamaContent{
 					Type: "image_url",
 					ImageURL: &LlamaImageDetail{
-						URL: "data:image/jpeg;base64," + m.Image,
+						URL: "data:image/jpeg;base64," + img,
 					},
-				},
+				})
 			}
 			formattedMessages = append(formattedMessages, LlamaMessage{
 				Role:    m.Role,

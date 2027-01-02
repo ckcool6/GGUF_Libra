@@ -713,8 +713,11 @@ async function loadHistory() {
 
                 if (isUser) {
                     let userBubbleInner = "";
-                    if (m.image) {
-                        userBubbleInner += `<img src="data:image/jpeg;base64,${m.image}" class="max-w-64 max-h-48 w-auto h-auto object-cover rounded-lg mb-2 shadow-xs border border-black/5 dark:border-white/5 cursor-pointer hover:opacity-90 active:scale-[0.98] transition-all">`;
+                    const msgImages = getMsgImages(m);
+                    if (msgImages.length > 0) {
+                        userBubbleInner += renderUserImagesHtml(
+                            msgImages.map((img) => `data:image/jpeg;base64,${img}`)
+                        );
                     }
                     if (m.content) {
                         userBubbleInner += `<div>${content}</div>`;
@@ -909,8 +912,8 @@ async function send() {
     }
 
     const text = input.value.trim();
-    // Do not send if both text and image are empty
-    if (!text && !currentImageBase64) return;
+    // Do not send if both text and images are empty
+    if (!text && currentImagesBase64.length === 0) return;
 
     sendBtn.classList.add("is-loading");
     // Change button UI to stop icon
@@ -920,18 +923,18 @@ async function send() {
         openParserBtn.classList.add("opacity-40", "pointer-events-none", "cursor-not-allowed");
     }
 
-    // Stash image and reset input
-    const imageToSend = currentImageBase64;
+    // Stash images and reset input
+    const imagesToSend = [...currentImagesBase64];
     input.value = "";
     input.style.height = "auto";
-    clearImage(); // Clear image preview
+    clearImage(); // Clear image previews
 
     // Build user UI bubble
     const safeUserText = formatUserText(text);
     let userBubbleHtml = `<div class="message-row flex justify-start items-start gap-3 mb-8">${getUserAvatarHtml()}<div class="user-bubble p-4 rounded-2xl max-w-[85%]">`;
-    // Insert image node if present
-    if (imageToSend) {
-        userBubbleHtml += `<img src="${imageToSend}" class="max-w-64 max-h-48 w-auto h-auto object-cover rounded-lg mb-2 shadow-xs border border-black/5 dark:border-white/5 cursor-pointer hover:opacity-90 active:scale-[0.98] transition-all">`;
+    // Insert image node(s) if present
+    if (imagesToSend.length > 0) {
+        userBubbleHtml += renderUserImagesHtml(imagesToSend);
     }
 
     // Insert text content if present
@@ -955,13 +958,15 @@ async function send() {
     chatBox.scrollTop = chatBox.scrollHeight;
 
     // Scroll handling
-    const lastMessageImg = chatBox.querySelector(".message-row:last-child img");
+    const lastMessageImgs = chatBox.querySelectorAll(".message-row:last-child img");
 
-    if (lastMessageImg) {
-        // Wait for image to load before scrolling
-        lastMessageImg.onload = () => {
-            chatBox.scrollTo({ top: chatBox.scrollHeight, behavior: "smooth" });
-        };
+    if (lastMessageImgs.length > 0) {
+        // Scroll as each image finishes loading
+        lastMessageImgs.forEach((imgEl) => {
+            imgEl.onload = () => {
+                chatBox.scrollTo({ top: chatBox.scrollHeight, behavior: "smooth" });
+            };
+        });
     } else {
         // Plain text: scroll immediately
         chatBox.scrollTo({ top: chatBox.scrollHeight, behavior: "smooth" });
@@ -979,8 +984,8 @@ async function send() {
                 enable_search: isWebSearchActive(),
                 search_key: localStorage.getItem("custom_search_key") || "",
                 custom_search_gateway_url: localStorage.getItem("custom_search_gateway_url") || "",
-                // Strip "data:image/jpeg;base64," prefix and send base64 data only
-                image: imageToSend ? imageToSend.split(",")[1] : null,
+                // Strip "data:image/jpeg;base64," prefix and send base64 data array only
+                images: imagesToSend.map((dataUrl) => dataUrl.split(",")[1]),
                 custom_url: localStorage.getItem("custom_api_url") || "",
                 custom_embedding_url: localStorage.getItem("custom_embedding_url") || "",
             }),
@@ -2236,8 +2241,11 @@ function showArchiveModal(archives) {
 
             let bubbleInnerHtml = "";
             if (isUser) {
-                if (msg.image) {
-                    bubbleInnerHtml += `<img src="data:image/jpeg;base64,${msg.image}" class="max-w-64 max-h-48 w-auto h-auto object-cover rounded-lg mb-2 shadow-xs border border-black/5 dark:border-white/5">`;
+                const archImages = getMsgImages(msg);
+                if (archImages.length > 0) {
+                    bubbleInnerHtml += renderUserImagesHtml(
+                        archImages.map((img) => `data:image/jpeg;base64,${img}`)
+                    );
                 }
                 if (msg.content) {
                     bubbleInnerHtml += `<div>${formatUserText(msg.content)}</div>`;
@@ -2285,12 +2293,67 @@ document.getElementById("send-btn").addEventListener("click", send);
 // ============================= BUTTONS ============================================
 
 // Image handling DOM elements
+const MAX_IMAGES = 3;
 const imageInput = document.getElementById("image-input");
 const imagePreviewWrapper = document.getElementById("image-preview-wrapper");
-const imagePreview = document.getElementById("image-preview");
-const removeImageBtn = document.getElementById("remove-image");
 
-let currentImageBase64 = null; // Store image data to be sent
+let currentImagesBase64 = []; // Store up to 3 image data URLs to be sent
+
+// Extract images from a message object (supports new images[] and legacy single image field)
+function getMsgImages(msg) {
+    if (Array.isArray(msg.images) && msg.images.length > 0) return msg.images;
+    if (msg.image) return [msg.image];
+    return [];
+}
+
+// Render image gallery HTML inside a user message bubble
+function renderUserImagesHtml(dataUrls) {
+    if (!dataUrls || dataUrls.length === 0) return "";
+    if (dataUrls.length === 1) {
+        return `<img src="${dataUrls[0]}" class="max-w-64 max-h-48 w-auto h-auto object-cover rounded-lg mb-2 shadow-xs border border-black/5 dark:border-white/5 cursor-pointer hover:opacity-90 active:scale-[0.98] transition-all">`;
+    }
+    const items = dataUrls
+        .map(
+            (src) =>
+                `<img src="${src}" class="w-36 h-36 object-cover rounded-lg shadow-xs border border-black/5 dark:border-white/5 cursor-pointer hover:opacity-90 active:scale-[0.98] transition-all">`
+        )
+        .join("");
+    return `<div class="flex flex-wrap gap-2 mb-2">${items}</div>`;
+}
+
+// Re-render thumbnail previews below the input box
+function renderImagePreviews() {
+    if (!imagePreviewWrapper) return;
+    imagePreviewWrapper.innerHTML = "";
+
+    if (currentImagesBase64.length === 0) {
+        imagePreviewWrapper.classList.add("hidden");
+        return;
+    }
+
+    currentImagesBase64.forEach((dataUrl, idx) => {
+        const card = document.createElement("div");
+        card.className = "relative group w-20 h-20 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden";
+        card.innerHTML = `
+            <img src="${dataUrl}" class="w-full h-full object-cover">
+            <button type="button" data-remove-idx="${idx}"
+                class="remove-image-item absolute top-1 right-1 bg-black/50 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                title="Remove image">
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3"
+                        d="M6 18L18 6M6 6l12 12"></path>
+                </svg>
+            </button>
+        `;
+        card.querySelector(".remove-image-item").addEventListener("click", () => {
+            currentImagesBase64.splice(idx, 1);
+            renderImagePreviews();
+        });
+        imagePreviewWrapper.appendChild(card);
+    });
+
+    imagePreviewWrapper.classList.remove("hidden");
+}
 
 // Process and resize image
 async function processImage(file) {
@@ -2337,38 +2400,41 @@ async function processImage(file) {
     });
 }
 
-// Listen for file selection
+// Listen for file selection (supports multi-select and incremental append up to MAX_IMAGES)
 imageInput.addEventListener("change", async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    const remainingSlots = MAX_IMAGES - currentImagesBase64.length;
+    if (remainingSlots <= 0) {
+        alert(`You can attach up to ${MAX_IMAGES} images per message.`);
+        imageInput.value = "";
+        return;
+    }
+
+    const filesToProcess = files.slice(0, remainingSlots);
+    if (files.length > remainingSlots) {
+        alert(`You can attach up to ${MAX_IMAGES} images per message. Extra image(s) were ignored.`);
+    }
 
     try {
-        imagePreview.style.opacity = "0.5";
-
-        // Resize image
-        const resizedBase64 = await processImage(file);
-
-        currentImageBase64 = resizedBase64;
-        imagePreview.src = resizedBase64;
-        imagePreview.style.opacity = "1";
-        imagePreviewWrapper.classList.remove("hidden");
-
-        console.log("Image processed to fit within 2048x2048");
+        for (const file of filesToProcess) {
+            const resizedBase64 = await processImage(file);
+            currentImagesBase64.push(resizedBase64);
+        }
+        renderImagePreviews();
+        console.log(`Attached ${currentImagesBase64.length}/${MAX_IMAGES} image(s)`);
     } catch (err) {
         console.error("Failed to process image:", err);
         alert("Failed to process image");
+    } finally {
+        imageInput.value = ""; // Allow re-selecting the same file later
     }
 });
 
-// Remove image
-removeImageBtn.addEventListener("click", () => {
-    clearImage();
-});
-
 function clearImage() {
-    currentImageBase64 = null;
-    imagePreview.src = "";
-    imagePreviewWrapper.classList.add("hidden");
+    currentImagesBase64 = [];
+    renderImagePreviews();
     imageInput.value = "";
 }
 
