@@ -356,18 +356,55 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	// =========================================================================
 	// Load history and dispatch request to local model (isolate UI display from model input)
 	// =========================================================================
-	// Load history with original message first (ensuring ChatHistory preserves clean user input)
+	// Calculate token count for the silently prepended context (thought chain + RAG + web search)
+	prefixStr := promptPrefix.String()
+	prefixTokens := 0
+	if prefixStr != "" && tkm != nil {
+		prefixTokens = len(tkm.Encode(prefixStr, nil, nil))
+		logPrintf("%s [Context Budget] Silent prompt prefix tokens: %d\n", tagInfo, prefixTokens)
+	}
+
+	// Fetch max context once per request and trim old history with prefixTokens deducted
 	originalUserMsg := body.Message
-	load_history(localChain, &body)
+	maxCtx := getLlamaMaxCtx(body.CustomUrl)
+	prepareSendHistory(localChain, &body, maxCtx, prefixTokens)
 
 	// If prompt prefix exists, only augment the last message in SendHistory destined for the model
-	if promptPrefix.Len() > 0 && len(localChain.DialogContent.SendHistory) > 0 {
+	if prefixStr != "" && len(localChain.DialogContent.SendHistory) > 0 {
 		lastIdx := len(localChain.DialogContent.SendHistory) - 1
-		enhancedPrompt := promptPrefix.String() + originalUserMsg
+		enhancedPrompt := prefixStr + originalUserMsg
 
 		// Augment only the payload dispatched to the model
 		localChain.DialogContent.SendHistory[lastIdx].Content = enhancedPrompt
 		body.Message = enhancedPrompt // Maintain compatibility with sendRequestToLlama
+	}
+
+	// Verify that the final assembled payload fits within the available input budget
+	reserveTokens := 2048
+	if maxCtx/5 < reserveTokens {
+		reserveTokens = maxCtx / 5
+	}
+	totalInputBudget := maxCtx - reserveTokens
+	if totalInputBudget < 100 {
+		totalInputBudget = 100
+	}
+
+	actualPromptTokens := 0
+	for _, msg := range localChain.DialogContent.SendHistory {
+		actualPromptTokens += getMessageTokens(msg)
+	}
+
+	if actualPromptTokens > totalInputBudget {
+		rollbackHistory(localChain)
+		errMsg := fmt.Sprintf(
+			"Context limit exceeded (~%d tokens required, input budget is %d / n_ctx=%d). Please increase n_ctx.",
+			actualPromptTokens, totalInputBudget, maxCtx,
+		)
+		logPrintf("%s [Context Budget] %s\n", tagWarn, errMsg)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": errMsg})
+		return
 	}
 
 	resp, err := sendRequestToLlama(r, &body, localChain.DialogContent.SendHistory)
@@ -441,7 +478,7 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 		} else {
 			// Bump session to index 0 (topmost) only if disk persistence succeeded
 			if sessionStore != nil {
-				if touchErr := sessionStore.TouchActive(truncateRunes(body.Message, 24)); touchErr != nil {
+				if touchErr := sessionStore.TouchActive(truncateRunes(originalUserMsg, 24)); touchErr != nil {
 					logPrintf("%s Warning: failed to touch active session in index: %v\n", tagWarn, touchErr)
 				}
 			}
@@ -451,7 +488,7 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func load_history(chain *chatChain, body *reqBody) {
+func prepareSendHistory(chain *chatChain, body *reqBody, maxCtx int, prefixTokens int) {
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -468,15 +505,13 @@ func load_history(chain *chatChain, body *reqBody) {
 	})
 	chain.DialogContent.UserMsgIndex = len(chain.DialogContent.ChatHistory) - 1
 
-	// Calculate safeMaxTokens for the current node when sending to model
-	maxCtx := getLlamaMaxCtx(body.CustomUrl)
-
 	reserveTokens := 2048
 	if maxCtx/5 < reserveTokens {
 		reserveTokens = maxCtx / 5
 	}
 
-	safeMaxTokens := maxCtx - reserveTokens
+	// Deduct tokens consumed by the silently prepended context (RAG, web search, thought chain)
+	safeMaxTokens := maxCtx - reserveTokens - prefixTokens
 	if safeMaxTokens < 100 {
 		safeMaxTokens = 100
 	}
